@@ -7,7 +7,7 @@ import { useApp } from '../context/AppContext';
 import { PhoneNotch } from './PhoneNotch';
 
 export const Header = () => {
-  const { company, isShopOpen, setIsShopOpen, simulateIncomingOrder } = useApp();
+  const { company, isShopOpen, setIsShopOpen } = useApp();
 
   return (
     <View style={styles.headerWrapper}>
@@ -31,16 +31,6 @@ export const Header = () => {
           </View>
 
           <View style={styles.actionsRow}>
-            {/* Simulate Order Button for Quick Test */}
-            <TouchableOpacity
-              style={styles.testOrderButton}
-              onPress={() => simulateIncomingOrder()}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="flash" size={14} color={COLORS.primaryDark} />
-              <Text style={styles.testOrderText}>+ Test Order</Text>
-            </TouchableOpacity>
-
             {/* Shop Open / Closed Toggle */}
             <View style={styles.statusToggleContainer}>
               <View
@@ -112,22 +102,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  testOrderButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primaryLight,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    gap: 4,
-  },
-  testOrderText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
   },
   statusToggleContainer: {
     flexDirection: 'row',

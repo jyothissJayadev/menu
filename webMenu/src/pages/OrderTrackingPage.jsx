@@ -9,7 +9,7 @@ export const OrderTrackingPage = () => {
   const { orderId } = useParams();
   const { company: contextCompany } = useCart();
   const [companyId, setCompanyId] = useState(
-    contextCompany ? contextCompany._id : "6af8890bb0d5cb3fd1c686bc"
+    contextCompany ? contextCompany._id : null
   );
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -23,6 +23,8 @@ export const OrderTrackingPage = () => {
           const comp = await fetchCompany();
           if (comp) setCompanyId(comp._id);
         } catch (_) {}
+      } else {
+        setCompanyId(contextCompany._id);
       }
     }
     ensureCompany();

@@ -151,7 +151,7 @@ export const ScrollTimePicker = ({ value, onChange }) => {
   };
 
   return (
-    <div className="bg-amber-50/60 rounded-2xl border border-amber-200 p-3 shadow-xs">
+    <div className="bg-amber-50/40 rounded-2xl border border-amber-200/70 p-3.5 select-none">
       {/* 3D Drum Wheel Area */}
       <div className="relative flex items-center justify-center gap-2 sm:gap-4 py-1">
         {/* Center Golden Selection Strip */}
@@ -188,7 +188,7 @@ export const ScrollTimePicker = ({ value, onChange }) => {
 
         {/* Colon Separator */}
         <div className="flex flex-col items-center justify-center pt-5">
-          <span className="text-2xl font-black text-amber-700 leading-none pb-1 animate-pulse">
+          <span className="text-2xl font-black text-amber-700 leading-none pb-1">
             :
           </span>
         </div>
@@ -221,10 +221,6 @@ export const ScrollTimePicker = ({ value, onChange }) => {
           />
         </div>
       </div>
-
-      <p className="text-center text-[11px] text-amber-800 font-medium mt-1">
-        Scroll wheel or click numbers to select exact time
-      </p>
     </div>
   );
 };

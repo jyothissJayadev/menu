@@ -1,0 +1,27 @@
+name: Deploy Backend
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            cd /home/ec2-user/sales_tracker/menu
+            git fetch origin main
+            git reset --hard origin/main
+            cd backend
+            npm ci --omit=dev
+            pm2 restart sales-tracker-api --update-env
+            pm2 save

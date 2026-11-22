@@ -1,0 +1,52 @@
+name: Deploy WebMenu
+on:
+  push:
+    branches: [main]
+    paths:
+      - "webMenu/**"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: webMenu/package-lock.json
+
+      - name: Build
+        working-directory: webMenu
+        run: |
+          npm ci
+          npm run build
+        env:
+          VITE_API_URL: /api            # used if the app is Vite
+          REACT_APP_API_URL: /api       # used if the app is Create React App
+
+      - name: Find build folder
+        id: out
+        working-directory: webMenu
+        run: |
+          if [ -d dist ]; then echo "dir=webMenu/dist" >> "$GITHUB_OUTPUT"
+          elif [ -d build ]; then echo "dir=webMenu/build" >> "$GITHUB_OUTPUT"
+          else echo "No dist/ or build/ folder found"; exit 1; fi
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/key
+          chmod 600 ~/.ssh/key
+          ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Publish build to server
+        run: |
+          rsync -az --delete -e "ssh -i ~/.ssh/key" \
+            "${{ steps.out.outputs.dir }}/" \
+            ec2-user@${{ secrets.EC2_HOST }}:/var/www/webmenu/
+
+      - name: Smoke test
+        run: curl -fsS --max-time 15 "http://${{ secrets.EC2_HOST }}/" > /dev/null

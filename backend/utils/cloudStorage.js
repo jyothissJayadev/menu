@@ -149,8 +149,8 @@ export async function uploadToLocal(buffer, originalname = "cake.jpg") {
 
 /**
  * Universal Image Uploader:
- * 1. Checks if Cloudinary is configured -> uploads to Cloudinary
- * 2. Checks if Cloudflare R2 is configured -> uploads to Cloudflare R2
+ * 1. Checks if Cloudflare R2 is configured -> uploads directly to Cloudflare R2 bucket
+ * 2. Checks if Cloudinary is configured -> uploads to Cloudinary
  * 3. Fallbacks to local disk storage
  */
 export async function uploadImage(file, folder = "cakes") {
@@ -160,23 +160,23 @@ export async function uploadImage(file, folder = "cakes") {
 
   const { buffer, originalname, mimetype } = file;
 
-  const cld = getCloudinary();
-  if (cld) {
-    try {
-      console.log("Uploading image to Cloudinary...");
-      return await uploadToCloudinary(buffer, originalname, folder);
-    } catch (err) {
-      console.warn("Cloudinary upload failed, checking R2 fallback:", err.message);
-    }
-  }
-
   const r2 = getR2Client();
   if (r2) {
     try {
       console.log("Uploading image to Cloudflare R2...");
       return await uploadToR2(buffer, originalname, mimetype, folder);
     } catch (err) {
-      console.warn("R2 upload failed, fallback to local:", err.message);
+      console.warn("R2 upload failed, checking fallback:", err.message);
+    }
+  }
+
+  const cld = getCloudinary();
+  if (cld) {
+    try {
+      console.log("Uploading image to Cloudinary...");
+      return await uploadToCloudinary(buffer, originalname, folder);
+    } catch (err) {
+      console.warn("Cloudinary upload failed, checking local fallback:", err.message);
     }
   }
 

@@ -76,15 +76,16 @@ export const CartPage = () => {
                 {cart.map((item) => (
                   <div key={item.id} className="py-3 flex items-center justify-between gap-3">
                     {/* Item Thumbnail */}
-                    <div className="w-14 h-14 rounded-xl overflow-hidden bg-gray-100 shrink-0 border border-gray-100">
-                      <img
-                        src={
-                          item.image ||
-                          "https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=200&auto=format&fit=crop&q=60"
-                        }
-                        alt={item.name}
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="w-14 h-14 rounded-xl overflow-hidden bg-amber-50 shrink-0 border border-amber-100 flex items-center justify-center">
+                      {item.image ? (
+                        <img
+                          src={item.image}
+                          alt={item.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-xl select-none">🍰</span>
+                      )}
                     </div>
 
                     {/* Item Info */}

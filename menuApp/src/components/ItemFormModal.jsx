@@ -229,14 +229,14 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
 
     const payload = {
       name: name.trim(),
-      categoryId: categoryId || (categories[0] ? categories[0]._id : 'cat-1'),
+      categoryId: categoryId || (categories[0] ? categories[0]._id : ''),
       description: description.trim(),
       price: finalPrice,
       offer: hasOffer,
       offerPrice: hasOffer && offerPrice ? Number(offerPrice) : null,
       variants: cleanedVariants,
       available,
-      image: finalImageUrl || 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=500&auto=format&fit=crop&q=60',
+      image: finalImageUrl || '',
     };
 
     if (initialItem) {

@@ -126,15 +126,19 @@ export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
         {/* Scrollable Container */}
         <div className="overflow-y-auto flex-1 overscroll-contain">
           {/* Large Cake Photo Header */}
-          <div className="relative w-full h-64 sm:h-72 bg-amber-50">
-            <img
-              src={
-                item.image ||
-                "https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=800&auto=format&fit=crop&q=80"
-              }
-              alt={item.name}
-              className="w-full h-full object-cover"
-            />
+          <div className="relative w-full h-64 sm:h-72 bg-amber-50 flex items-center justify-center overflow-hidden">
+            {item.image ? (
+              <img
+                src={item.image}
+                alt={item.name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="text-center p-8">
+                <span className="text-6xl select-none block mb-2">🍰</span>
+                <span className="text-xs text-amber-800 font-bold uppercase tracking-wider">{item.name}</span>
+              </div>
+            )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
 
             {/* Badges on image */}

@@ -1,28 +1,23 @@
 // src/context/AppContext.js
 import React, { createContext, useContext, useState, useMemo, useEffect, useRef } from 'react';
-import {
-  INITIAL_CATEGORIES,
-  INITIAL_ITEMS,
-  INITIAL_ORDERS,
-  INITIAL_CUSTOMERS,
-} from '../data/initialData';
 import * as api from '../services/api';
 
 const AppContext = createContext();
 
 export const AppProvider = ({ children }) => {
   const [company, setCompany] = useState(null);
-  const [items, setItems] = useState(INITIAL_ITEMS);
-  const [categories, setCategories] = useState(INITIAL_CATEGORIES);
-  const [orders, setOrders] = useState(INITIAL_ORDERS);
-  const [customers, setCustomers] = useState(INITIAL_CUSTOMERS);
+  const [items, setItems] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [isShopOpen, setIsShopOpen] = useState(true);
   const [activeStatusFilter, setActiveStatusFilter] = useState('all');
   const [isLiveConnected, setIsLiveConnected] = useState(false);
 
   const companyRef = useRef(null);
 
-  // 1. Initial Load: Connect to backend and fetch company, menu & orders
+  // 1. Initial Load: Connect to backend and fetch company, menu & orders from MongoDB
   useEffect(() => {
     let isMounted = true;
 
@@ -34,8 +29,12 @@ export const AppProvider = ({ children }) => {
           companyRef.current = comp;
           setIsLiveConnected(true);
 
-          // Fetch Menu
-          const menuData = await api.getMenu(comp._id);
+          // Fetch Menu & Orders concurrently from MongoDB
+          const [menuData, liveOrders] = await Promise.all([
+            api.getMenu(comp._id),
+            api.getOrders(comp._id),
+          ]);
+
           if (menuData && isMounted) {
             if (Array.isArray(menuData.categories)) {
               setCategories(menuData.categories);
@@ -45,20 +44,20 @@ export const AppProvider = ({ children }) => {
             }
           }
 
-          // Fetch Orders
-          const liveOrders = await api.getOrders(comp._id);
           if (Array.isArray(liveOrders) && isMounted) {
             setOrders(liveOrders);
           }
         }
       } catch (err) {
-        console.warn('Backend init fallback to local store:', err);
+        console.warn('Backend init error:', err);
+      } finally {
+        if (isMounted) setLoading(false);
       }
     }
 
     initBackend();
 
-    // 2. Real-time Polling: Check for new customer orders from web menu every 3 seconds
+    // 2. Real-time Polling: Check for new customer orders from MongoDB every 3 seconds
     const pollInterval = setInterval(async () => {
       const activeComp = companyRef.current;
       if (activeComp && activeComp._id) {
@@ -192,63 +191,6 @@ export const AppProvider = ({ children }) => {
     if (company && company._id) {
       await api.updateOrderStatus(company._id, orderId, 'cancelled');
     }
-  };
-
-  /**
-   * Simulate a new incoming customer order from the Web Menu
-   */
-  const simulateIncomingOrder = async () => {
-    const randomItemsPool = items.length > 0 ? items : INITIAL_ITEMS;
-    const randomPick = randomItemsPool.slice(0, Math.floor(Math.random() * 2) + 1);
-    const totalCalc = randomPick.reduce((sum, item) => sum + item.price * (item.qty || 1), 0);
-
-    const names = ['Kavita Rao', 'Siddharth Sen', 'Divya Menon', 'Rahul Kapoor', 'Tanya Bansal'];
-    const selectedName = names[Math.floor(Math.random() * names.length)];
-
-    const maxOrderNum = orders.reduce(
-      (max, o) => Math.max(max, o.orderNumber || 100),
-      100
-    );
-    const nextOrderNumber = maxOrderNum + 1;
-    const uniqueOrderNo = `ORD-${nextOrderNumber}`;
-
-    const orderPayload = {
-      orderNumber: nextOrderNumber,
-      orderNo: uniqueOrderNo,
-      name: selectedName,
-      phone: `+91 9${Math.floor(100000000 + Math.random() * 900000000)}`,
-      table: Math.random() > 0.5 ? `Table ${Math.floor(Math.random() * 6) + 1}` : 'Takeaway',
-      notes: 'Test order generated from staff dashboard.',
-      items: randomPick.map((it) => ({
-        itemId: it._id,
-        name: it.name,
-        qty: 1,
-        price: it.offer && it.offerPrice ? it.offerPrice : it.price,
-        addons: [],
-      })),
-      total: totalCalc,
-    };
-
-    // If live connected, create in backend
-    if (company && company._id) {
-      try {
-        const createdOrder = await api.createOrder(company._id, orderPayload);
-        if (createdOrder) {
-          setOrders((prev) => [createdOrder, ...prev]);
-          return createdOrder;
-        }
-      } catch (_) {}
-    }
-
-    // Local fallback
-    const localOrder = {
-      _id: `ord-${Date.now()}`,
-      ...orderPayload,
-      status: 'pending',
-      startTime: new Date().toISOString(),
-    };
-    setOrders((prev) => [localOrder, ...prev]);
-    return localOrder;
   };
 
   /**
@@ -498,13 +440,13 @@ export const AppProvider = ({ children }) => {
     };
   }, [orders]);
 
-  // Derive customer database dynamically from live database orders
+  // Derive customer database dynamically from live MongoDB database orders
   const derivedCustomers = useMemo(() => {
-    if (!orders || orders.length === 0) return customers;
+    if (!orders || orders.length === 0) return [];
     const map = {};
     orders.forEach((ord) => {
       const phone = ord.phone || 'N/A';
-      const name = ord.name || 'Valued Customer';
+      const name = ord.name || ord.customerName || 'Valued Customer';
       if (!map[phone]) {
         map[phone] = {
           _id: `cust-${phone.replace(/\s+/g, '')}`,
@@ -525,11 +467,12 @@ export const AppProvider = ({ children }) => {
       }
     });
     return Object.values(map);
-  }, [orders, customers]);
+  }, [orders]);
 
   const value = {
     company,
     isLiveConnected,
+    loading,
     refreshData,
     categories,
     items,
@@ -542,7 +485,6 @@ export const AppProvider = ({ children }) => {
     updateOrderStatus,
     revertOrderStatus,
     cancelOrder,
-    simulateIncomingOrder,
     createNewOrder,
     addItem,
     updateItem,

@@ -15,15 +15,40 @@ import { Header } from '../components/Header';
 export const AnalyticsScreen = () => {
   const { stats, orders, items, categories } = useApp();
 
-  // Hourly volume simulation for today
-  const hourlyData = [
-    { hour: '10 AM', orders: 2, height: 35 },
-    { hour: '12 PM', orders: 5, height: 75 },
-    { hour: '2 PM', orders: 4, height: 60 },
-    { hour: '4 PM', orders: 7, height: 100 },
-    { hour: '6 PM', orders: 6, height: 85 },
-    { hour: '8 PM', orders: 3, height: 45 },
-  ];
+  // Hourly volume calculated dynamically from real orders in database
+  const hourlyData = useMemo(() => {
+    const buckets = [
+      { hour: '10 AM', startH: 9, endH: 11, orders: 0 },
+      { hour: '12 PM', startH: 11, endH: 13, orders: 0 },
+      { hour: '2 PM', startH: 13, endH: 15, orders: 0 },
+      { hour: '4 PM', startH: 15, endH: 17, orders: 0 },
+      { hour: '6 PM', startH: 17, endH: 19, orders: 0 },
+      { hour: '8 PM', startH: 19, endH: 21, orders: 0 },
+    ];
+
+    orders.forEach((o) => {
+      const dateVal = o.createdAt || o.startTime;
+      if (!dateVal) return;
+      const d = new Date(dateVal);
+      if (isNaN(d.getTime())) return;
+      const h = d.getHours();
+      const b = buckets.find((b) => h >= b.startH && h < b.endH);
+      if (b) b.orders += 1;
+    });
+
+    const maxOrders = Math.max(1, ...buckets.map((b) => b.orders));
+    return buckets.map((b) => ({
+      hour: b.hour,
+      orders: b.orders,
+      height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 10,
+    }));
+  }, [orders]);
+
+  const peakHourText = useMemo(() => {
+    const sorted = [...hourlyData].sort((a, b) => b.orders - a.orders);
+    if (!sorted[0] || sorted[0].orders === 0) return 'No Peak Data';
+    return `Peak: ${sorted[0].hour}`;
+  }, [hourlyData]);
 
   // Dynamically compute Best Selling Cakes leaderboard from live database orders
   const topSellers = useMemo(() => {
@@ -56,9 +81,7 @@ export const AnalyticsScreen = () => {
 
     const list = Object.values(itemMap);
     if (list.length === 0) {
-      return [
-        { name: 'Belgian Truffle Chocolate Cake', category: 'Birthday & Celebration', sold: 0, revenue: '₹0', percentage: 0 },
-      ];
+      return [];
     }
     list.sort((a, b) => b.sold - a.sold);
     const totalSold = list.reduce((s, i) => s + i.sold, 0) || 1;
@@ -131,7 +154,7 @@ export const AnalyticsScreen = () => {
             </View>
             <View style={styles.peakPill}>
               <Ionicons name="flame" size={12} color={COLORS.primaryDark} />
-              <Text style={styles.peakPillText}>Peak: 4 - 6 PM</Text>
+              <Text style={styles.peakPillText}>{peakHourText}</Text>
             </View>
           </View>
 
@@ -206,29 +229,41 @@ export const AnalyticsScreen = () => {
           <Text style={styles.sectionSubtitle}>Highest demand items driving revenue</Text>
 
           <View style={styles.sellersList}>
-            {topSellers.map((cake, idx) => (
-              <View key={idx} style={styles.sellerRow}>
-                <View style={styles.rankBadge}>
-                  <Text style={styles.rankText}>#{idx + 1}</Text>
-                </View>
-                <View style={{ flex: 1, marginHorizontal: 10 }}>
-                  <Text style={styles.cakeName}>{cake.name}</Text>
-                  <Text style={styles.cakeCategory}>{cake.category} • {cake.sold} {cake.sold === 1 ? 'order' : 'orders'}</Text>
-                  <View style={styles.progressBar}>
-                    <View
-                      style={[
-                        styles.progressFill,
-                        { width: `${cake.percentage}%`, backgroundColor: COLORS.primary },
-                      ]}
-                    />
+            {topSellers.length === 0 ? (
+              <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                <Ionicons name="stats-chart-outline" size={32} color={COLORS.textLight} />
+                <Text style={{ fontSize: 13, color: COLORS.textSecondary, marginTop: 8, fontWeight: '600' }}>
+                  No Cake Sales Recorded Yet
+                </Text>
+                <Text style={{ fontSize: 11, color: COLORS.textLight, marginTop: 2, textAlign: 'center' }}>
+                  Live sales leaderboard will populate as customer orders are placed.
+                </Text>
+              </View>
+            ) : (
+              topSellers.map((cake, idx) => (
+                <View key={idx} style={styles.sellerRow}>
+                  <View style={styles.rankBadge}>
+                    <Text style={styles.rankText}>#{idx + 1}</Text>
+                  </View>
+                  <View style={{ flex: 1, marginHorizontal: 10 }}>
+                    <Text style={styles.cakeName}>{cake.name}</Text>
+                    <Text style={styles.cakeCategory}>{cake.category} • {cake.sold} {cake.sold === 1 ? 'order' : 'orders'}</Text>
+                    <View style={styles.progressBar}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          { width: `${cake.percentage}%`, backgroundColor: COLORS.primary },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={styles.cakeRevenue}>{cake.revenue}</Text>
+                    <Text style={styles.cakeShare}>{cake.percentage}% share</Text>
                   </View>
                 </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.cakeRevenue}>{cake.revenue}</Text>
-                  <Text style={styles.cakeShare}>{cake.percentage}% share</Text>
-                </View>
-              </View>
-            ))}
+              ))
+            )}
           </View>
         </View>
       </ScrollView>

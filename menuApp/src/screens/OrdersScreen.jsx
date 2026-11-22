@@ -28,7 +28,7 @@ const FILTER_TABS = [
 ];
 
 export const OrdersScreen = () => {
-  const { orders, stats, activeStatusFilter, setActiveStatusFilter, simulateIncomingOrder, refreshData } = useApp();
+  const { orders, stats, activeStatusFilter, setActiveStatusFilter, refreshData } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -53,7 +53,7 @@ export const OrdersScreen = () => {
       // Search filter
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
-        const matchesNo = order.orderNo.toLowerCase().includes(query);
+        const matchesNo = (order.orderNo || '').toLowerCase().includes(query);
         const matchesName = (order.customerName || order.name || '').toLowerCase().includes(query);
         const matchesPhone = (order.phone || '').includes(query);
         const matchesTable = (order.table || '').toLowerCase().includes(query);
@@ -181,14 +181,6 @@ export const OrdersScreen = () => {
               >
                 <Ionicons name="add-circle" size={16} color={COLORS.textWhite} />
                 <Text style={styles.emptyCreateBtnText}>Create New Order</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.simulateBtn}
-                onPress={() => simulateIncomingOrder()}
-              >
-                <Ionicons name="sparkles" size={14} color={COLORS.primaryDark} />
-                <Text style={styles.simulateBtnText}>Simulate Web Order</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -377,22 +369,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.textWhite,
-  },
-  simulateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    gap: 6,
-  },
-  simulateBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
   },
   fab: {
     position: 'absolute',

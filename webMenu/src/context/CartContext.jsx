@@ -1,5 +1,5 @@
 // webMenu/src/context/CartContext.jsx
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { fetchCompany, fetchMenu } from "../api";
 
 const CartContext = createContext();
@@ -53,49 +53,49 @@ export const CartProvider = ({ children }) => {
     }
   }, [customerDetails]);
 
-  // Fetch company & menu from backend API
-  useEffect(() => {
-    let isMounted = true;
-    async function loadData() {
-      try {
-        const comp = await fetchCompany();
-        if (comp && isMounted) {
-          setCompany(comp);
-          const menuData = await fetchMenu(comp._id);
-          if (menuData && isMounted) {
-            if (Array.isArray(menuData.categories)) {
-              setCategories(
-                menuData.categories.map((c) => ({
-                  id: c._id,
-                  name: c.name,
-                  position: c.position || 0,
-                }))
-              );
-            }
-            if (Array.isArray(menuData.allItems)) {
-              setMenuItems(
-                menuData.allItems.map((i) => ({
-                  id: i._id,
-                  categoryId: String(i.categoryId),
-                  name: i.name,
-                  description: i.description,
-                  price: i.offer && i.offerPrice ? i.offerPrice : i.price,
-                  originalPrice: i.offer && i.offerPrice ? i.price : null,
-                  image: i.image,
-                  available: i.available !== undefined ? i.available : true,
-                  isBestseller: i.offer || false,
-                  variants: Array.isArray(i.variants) ? i.variants : [],
-                }))
-              );
-            }
+  // Fetch company & menu from backend API (MongoDB)
+  const loadData = useCallback(async () => {
+    try {
+      const comp = await fetchCompany();
+      if (comp) {
+        setCompany(comp);
+        const menuData = await fetchMenu(comp._id);
+        if (menuData) {
+          if (Array.isArray(menuData.categories)) {
+            setCategories(
+              menuData.categories.map((c) => ({
+                id: c._id,
+                name: c.name,
+                position: c.position || 0,
+              }))
+            );
+          }
+          if (Array.isArray(menuData.allItems)) {
+            setMenuItems(
+              menuData.allItems.map((i) => ({
+                id: i._id,
+                categoryId: String(i.categoryId),
+                name: i.name,
+                description: i.description,
+                price: i.offer && i.offerPrice ? i.offerPrice : i.price,
+                originalPrice: i.offer && i.offerPrice ? i.price : null,
+                image: i.image,
+                available: i.available !== undefined ? i.available : true,
+                isBestseller: i.offer || false,
+                variants: Array.isArray(i.variants) ? i.variants : [],
+              }))
+            );
           }
         }
-      } catch (err) {
-        console.warn("Error loading menu data:", err);
-      } finally {
-        if (isMounted) setLoading(false);
       }
+    } catch (err) {
+      console.warn("Error loading menu data:", err);
+    } finally {
+      setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
     loadData();
 
     // Re-sync menu data periodically every 15s and on window focus so any updates from staff app sync immediately
@@ -103,11 +103,10 @@ export const CartProvider = ({ children }) => {
     window.addEventListener("focus", loadData);
 
     return () => {
-      isMounted = false;
       clearInterval(interval);
       window.removeEventListener("focus", loadData);
     };
-  }, []);
+  }, [loadData]);
 
   const addToCart = (item, selectedVariant = null, quantity = 1) => {
     const qty = Math.max(1, Number(quantity) || 1);

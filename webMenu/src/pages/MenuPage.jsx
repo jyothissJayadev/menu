@@ -23,17 +23,18 @@ const MenuItemCard = ({ item, onAdd, cart, updateQuantity, onOpenDetail }) => {
       className="bg-white rounded-2xl p-4 border border-amber-100 shadow-sm hover:shadow-md hover:border-amber-300 transition-all cursor-pointer flex gap-4 group"
     >
       {/* Thumbnail */}
-      <div className="w-24 h-24 rounded-xl overflow-hidden bg-gray-100 shrink-0 relative">
-        <img
-          src={
-            item.image ||
-            "https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=500&auto=format&fit=crop&q=60"
-          }
-          alt={item.name}
-          className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${
-            item.available === false ? "grayscale opacity-60" : ""
-          }`}
-        />
+      <div className="w-24 h-24 rounded-xl overflow-hidden bg-amber-50 shrink-0 relative flex items-center justify-center">
+        {item.image ? (
+          <img
+            src={item.image}
+            alt={item.name}
+            className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${
+              item.available === false ? "grayscale opacity-60" : ""
+            }`}
+          />
+        ) : (
+          <span className="text-3xl select-none">🍰</span>
+        )}
         {item.available === false ? (
           <span className="absolute inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center text-white text-[10px] font-black tracking-wider uppercase">
             Sold Out
@@ -158,7 +159,7 @@ const MenuItemCard = ({ item, onAdd, cart, updateQuantity, onOpenDetail }) => {
 };
 
 export const MenuPage = () => {
-  const { company, categories, menuItems, cart, addToCart, updateQuantity, cartTotal, cartCount } =
+  const { company, categories, menuItems, loading, cart, addToCart, updateQuantity, cartTotal, cartCount } =
     useCart();
   const [selectedCat, setSelectedCat] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
@@ -279,7 +280,13 @@ export const MenuPage = () => {
         </div>
 
         {/* Section-Wise Menu Items by Category */}
-        {categorySections.length === 0 ? (
+        {loading && menuItems.length === 0 ? (
+          <div className="bg-white rounded-3xl p-12 text-center border border-amber-100 shadow-sm my-6">
+            <div className="w-10 h-10 border-4 border-amber-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <h3 className="font-extrabold text-base text-gray-900">Loading Cake Menu...</h3>
+            <p className="text-xs text-gray-400 mt-1">Fetching freshly baked items from database</p>
+          </div>
+        ) : categorySections.length === 0 ? (
           <div className="bg-white rounded-3xl p-12 text-center border border-amber-100 shadow-sm my-6">
             <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-3 text-2xl">
               🎂
