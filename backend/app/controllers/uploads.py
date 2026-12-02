@@ -37,7 +37,7 @@ def upload(submission=Depends(read_image), prepare_mask: bool = False):
         from ..services.cake_segmentation import segment_photo
 
         try:
-            recognition["segmentation"] = segment_photo(image[0])
+            recognition["segmentation"] = segment_photo(image[0], retry_center=True)
         except HTTPException as exc:
             recognition["maskError"] = exc.detail
 

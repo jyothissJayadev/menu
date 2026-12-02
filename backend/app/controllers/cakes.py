@@ -159,7 +159,7 @@ def image_response(cake_id, entry, status):
 def mask_reference_upload(image):
     from ..services.cake_segmentation import segment_photo
 
-    cakes = segment_photo(image[0])["cakes"]
+    cakes = segment_photo(image[0], retry_center=True)["cakes"]
     if not cakes:
         fail(422, "No cake outline found. Review the photo and use a manual crop.")
     if len(cakes) > 1:

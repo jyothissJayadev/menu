@@ -58,10 +58,18 @@ async def public_identify(request: Request, submission=Depends(read_image), data
 
 
 async def segment(submission=Depends(read_image)):
+    return await segment_submission(submission, retry_center=True)
+
+
+async def public_segment(submission=Depends(read_image)):
+    return await segment_submission(submission, retry_center=False)
+
+
+async def segment_submission(submission, *, retry_center):
     from ..services.cake_segmentation import segment_photo
 
     body, file = submission
     image = uploaded_image(body, file, max_bytes=MAX_BYTES)
     if image is None:
         fail(400, "Send multipart field 'image' or JSON field 'imageBase64'.")
-    return await run_in_threadpool(segment_photo, image[0])
+    return await run_in_threadpool(segment_photo, image[0], retry_center=retry_center)

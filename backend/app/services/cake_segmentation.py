@@ -66,7 +66,30 @@ def render_masks(photo, masks):
     return {"preview": jpeg_base64(annotated) if detections else None, "cakes": detections}
 
 
-def segment_photo(raw):
+def predict_masks(detector, photo, classes):
+    result = detector.predict(
+        photo, classes=classes, imgsz=640, conf=0.4,
+        retina_masks=True, max_det=12, verbose=False,
+    )[0]
+    masks = result.masks.data.cpu().numpy() if result.masks is not None else ()
+    if len(masks) and masks.shape[1:] != (photo.height, photo.width):
+        raise ValueError("Segmentation masks do not align with the photo")
+    return masks
+
+
+def retry_center_masks(detector, photo, classes):
+    margin_x = round(photo.width / 8)
+    margin_y = round(photo.height / 8)
+    center = photo.crop((margin_x, margin_y, photo.width - margin_x, photo.height - margin_y))
+    masks = predict_masks(detector, center, classes)
+    return [
+        np.pad(mask, ((margin_y, margin_y), (margin_x, margin_x)))
+        for mask in masks
+        if not (mask[[0, -1], :].any() or mask[:, [0, -1]].any())
+    ]
+
+
+def segment_photo(raw, *, retry_center=False):
     global model
     photo, _ = decode_image(raw)
     photo.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
@@ -82,13 +105,9 @@ def segment_photo(raw):
             classes = [index for index, name in model.names.items() if name == "cake"]
             if not classes:
                 raise ValueError("Segmentation model has no cake class")
-            result = model.predict(
-                photo, classes=classes, imgsz=640, conf=0.4,
-                retina_masks=True, max_det=12, verbose=False,
-            )[0]
-            masks = result.masks.data.cpu().numpy() if result.masks is not None else ()
-        if len(masks) and masks.shape[1:] != (photo.height, photo.width):
-            raise ValueError("Segmentation masks do not align with the photo")
+            masks = predict_masks(model, photo, classes)
+            if retry_center and not len(masks):
+                masks = retry_center_masks(model, photo, classes)
         return render_masks(photo, masks)
     except Exception as exc:
         log.warning("Cake segmentation failed (%s)", type(exc).__name__)
