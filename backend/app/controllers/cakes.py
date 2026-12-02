@@ -41,6 +41,7 @@ def list_images(cake_id: str, database=Depends(db), inline: bool = False):
         fail(400, "Invalid cake ID.")
     cake = database.cakes.find_one({"_id": ObjectId(cake_id)}, {
         "images.image_id": 1, "images.bucket": 1, "images.object_key": 1,
+        "images.source_photo_url": 1,
     })
     if cake is None:
         fail(404, "Cake not found.")
@@ -57,6 +58,8 @@ def list_images(cake_id: str, database=Depends(db), inline: bool = False):
             for image in images:
                 params = {"Bucket": image.get("bucket") or bucket, "Key": image["object_key"]}
                 preview = {"image_id": image["image_id"]}
+                if image.get("source_photo_url"):
+                    preview["source_photo_url"] = image["source_photo_url"]
                 if inline:
                     try:
                         with closing(client.get_object(**params)["Body"]) as body:
@@ -127,13 +130,17 @@ def create_cake(body=Depends(read_body), database=Depends(db)):
     }, status)
 
 
-def attachment_status(cakes, query, digest):
+def attachment_status(cakes, query, digest, source_photo_url=None):
     cake = cakes.find_one(query, {"images.embedding": 0})
     if cake is None:
         fail(404, "Cake not found.")
     images = cake.get("images", [])
     for entry in images:
-        if entry.get("sha256") == digest:
+        if source_photo_url and entry.get("source_photo_url") == source_photo_url:
+            if entry.get("sha256") != digest:
+                fail(409, "A reference is already saved for this menu photo.")
+            return entry
+        if entry.get("sha256") == digest and not source_photo_url:
             return entry
     if len(images) >= MAX_REFERENCES:
         fail(409, f"A cake can have at most {MAX_REFERENCES} reference images.")
@@ -162,7 +169,7 @@ def mask_reference_upload(image):
 
 async def add_image(
     cake_id: str, request: Request, submission=Depends(read_image),
-    database=Depends(db), prepared: bool = False,
+    database=Depends(db), prepared: bool = False, source_photo_url: str | None = None,
 ):
     if not ObjectId.is_valid(cake_id):
         fail(400, "Invalid cake ID.")
@@ -174,17 +181,28 @@ async def add_image(
     if len(image[0]) > MAX_BYTES:
         fail(413, "Image must be no larger than 5 MiB.")
     cakes = database.cakes
+    if source_photo_url is not None:
+        item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1})
+        if not source_photo_url or not item or (
+            source_photo_url != item.get("image") and source_photo_url not in (item.get("imageUrls") or [])
+        ):
+            fail(422, "The original menu photo is no longer in this cake's gallery.")
     if not prepared:
         if not await run_in_threadpool(cakes.find_one, query, {"_id": 1}):
             fail(404, "Cake not found.")
         image = await run_in_threadpool(mask_reference_upload, image)
     digest = sha256(image[0]).hexdigest()
-    existing = await run_in_threadpool(attachment_status, cakes, query, digest)
+    existing = await run_in_threadpool(attachment_status, cakes, query, digest, source_photo_url)
     if existing:
         return image_response(cake_id, existing, 200)
 
     entry = await embed_reference(request, image, prefix=f"cake-identifier/cakes/{query['_id']}")
     entry.update({"image_id": ObjectId(), "sha256": digest, "created_at": now()})
+    if source_photo_url:
+        entry["source_photo_url"] = source_photo_url
+    duplicate_filter = {"images.source_photo_url": {"$ne": source_photo_url}} if source_photo_url else {
+        "images.sha256": {"$ne": digest},
+    }
     try:
         result = await run_in_threadpool(cakes.update_one, {
             **query,
@@ -192,7 +210,7 @@ async def add_image(
             "embedding_dim": DIMENSIONS,
             "preprocess_version": PREPROCESS_VERSION,
             "embedding_role": "document",
-            "images.sha256": {"$ne": digest},
+            **duplicate_filter,
             f"images.{MAX_REFERENCES - 1}": {"$exists": False},
         }, {"$push": {"images": entry}, "$set": {"updatedAt": now()}})
     except PyMongoError as exc:
@@ -206,7 +224,7 @@ async def add_image(
         await run_in_threadpool(delete_reference_image, entry["bucket"], entry["object_key"])
     except Exception as exc:
         log.warning("Could not clean up unattached R2 object %s (%s)", entry["object_key"], type(exc).__name__)
-    existing = await run_in_threadpool(attachment_status, cakes, query, digest)
+    existing = await run_in_threadpool(attachment_status, cakes, query, digest, source_photo_url)
     if existing:
         return image_response(cake_id, existing, 200)
     fail(409, "Cake embedding configuration changed.")
