@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from ..common import fail, log, now, response
 from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert
+from ..models.menu import menu_photo_urls
 from ..services.embeddings import DIMENSIONS, MAX_BYTES, MODEL, PREPROCESS_VERSION, prepare_image
 from ..services.storage import delete_reference_image, r2_storage
 from .embeddings import embed_reference
@@ -183,9 +184,7 @@ async def add_image(
     cakes = database.cakes
     if source_photo_url is not None:
         item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1})
-        if not source_photo_url or not item or (
-            source_photo_url != item.get("image") and source_photo_url not in (item.get("imageUrls") or [])
-        ):
+        if not item or source_photo_url not in menu_photo_urls(item):
             fail(422, "The original menu photo is no longer in this cake's gallery.")
     if not prepared:
         if not await run_in_threadpool(cakes.find_one, query, {"_id": 1}):
@@ -218,6 +217,15 @@ async def add_image(
         log.warning("Could not confirm cake image enrollment (%s)", type(exc).__name__)
         fail(503, "Could not confirm image enrollment. Retry with the same photo.")
     if result.matched_count:
+        if source_photo_url:
+            # Masking and embedding can finish after an item edit removed the source.
+            item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1})
+            if not item or source_photo_url not in menu_photo_urls(item):
+                await run_in_threadpool(cakes.update_one, query, {
+                    "$pull": {"images": {"image_id": entry["image_id"], "source_photo_url": source_photo_url}},
+                    "$set": {"updatedAt": now()},
+                })
+                fail(422, "The original menu photo was removed before its reference was saved.")
         return image_response(cake_id, entry, 201)
 
     try:

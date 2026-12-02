@@ -6,7 +6,10 @@ from pymongo import UpdateOne
 from ..common import fail, now, oid, response
 from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert, update
-from ..models.menu import CATEGORY_ORDER, by_name, is_device_image, item_values, prune_categories
+from ..models.menu import (
+    CATEGORY_ORDER, by_name, is_device_image, item_values, prune_categories,
+    remove_missing_photo_references,
+)
 from ..services.storage import upload_image
 
 
@@ -121,6 +124,8 @@ def update_item(itemId: str, submission=Depends(read_image), database=Depends(db
     item = update(database.items, query, values)
     if not item:
         fail(404, "Item not found")
+    if "image" in values or "imageUrls" in values:
+        remove_missing_photo_references(database, item)
     prune_categories(database)
     item.pop("companyId", None)
     return response(item)

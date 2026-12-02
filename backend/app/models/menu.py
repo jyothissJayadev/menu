@@ -3,7 +3,7 @@ import re
 
 from bson import ObjectId
 
-from ..common import boolean, clean_fields, fail, number, oid, text_value
+from ..common import boolean, clean_fields, fail, now, number, oid, text_value
 from .database import insert
 
 CATEGORY_ORDER = [("position", 1), ("createdAt", 1)]
@@ -79,6 +79,20 @@ def item_values(body, creating=False):
         photos = image_urls(body["imageUrls"])
         values.update(imageUrls=photos, image=photos[0] if photos else "")
     return values
+
+
+def menu_photo_urls(item):
+    return {url for url in [item.get("image"), *(item.get("imageUrls") or [])] if url}
+
+
+def remove_missing_photo_references(database, item):
+    missing_source = {
+        "source_photo_url": {"$type": "string", "$nin": sorted(menu_photo_urls(item))},
+    }
+    return database.cakes.update_one(
+        {"_id": item["_id"], "images": {"$elemMatch": missing_source}},
+        {"$pull": {"images": missing_source}, "$set": {"updatedAt": now()}},
+    )
 
 
 def prune_categories(database):
