@@ -1,12 +1,12 @@
 import re
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from contextlib import closing
 from hashlib import sha256
 
 from bson import ObjectId
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Depends, HTTPException, Request
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 from starlette.concurrency import run_in_threadpool
 
 from ..common import fail, log, now, response
@@ -89,7 +89,17 @@ def create_cake(body=Depends(read_body), database=Depends(db)):
     if type(price) is not int or not 0 < price <= 2**53 - 1:
         fail(400, "price_per_kg_paise must be a positive integer in paise.")
 
-    cake = insert(database.cakes, {
+    item_id = body.get("menu_item_id")
+    identity = {}
+    if item_id is not None:
+        if not isinstance(item_id, str) or not ObjectId.is_valid(item_id):
+            fail(400, "Invalid menu item ID.")
+        identity = {"_id": ObjectId(item_id)}
+        if database.items.find_one(identity, {"_id": 1}) is None:
+            fail(404, "Menu item not found.")
+
+    values = {
+        **identity,
         "name": name.strip(),
         "description": description.strip(),
         "price_per_kg_paise": price,
@@ -99,13 +109,22 @@ def create_cake(body=Depends(read_body), database=Depends(db)):
         "embedding_dim": DIMENSIONS,
         "preprocess_version": PREPROCESS_VERSION,
         "embedding_role": "document",
-    })
+    }
+    try:
+        cake = insert(database.cakes, values)
+        status = 201
+    except DuplicateKeyError:
+        cake = database.cakes.find_one(identity) if identity else None
+        if cake is None:
+            raise
+        status = 200
     return response({
         "id": cake["_id"],
         "name": cake["name"],
         "description": cake["description"],
         "price_per_kg_paise": cake["price_per_kg_paise"],
-    }, 201)
+        "image_ids": [image["image_id"] for image in cake.get("images", [])],
+    }, status)
 
 
 def attachment_status(cakes, query, digest):
@@ -130,7 +149,21 @@ def image_response(cake_id, entry, status):
     }, status)
 
 
-async def add_image(cake_id: str, request: Request, submission=Depends(read_image), database=Depends(db)):
+def mask_reference_upload(image):
+    from ..services.cake_segmentation import segment_photo
+
+    cakes = segment_photo(image[0])["cakes"]
+    if not cakes:
+        fail(422, "No cake outline found. Review the photo and use a manual crop.")
+    if len(cakes) > 1:
+        fail(422, "More than one cake was outlined. Review the photo and select the correct cake.")
+    return b64decode(cakes[0]["crop"], validate=True), "masked-cake.jpg", "image/jpeg"
+
+
+async def add_image(
+    cake_id: str, request: Request, submission=Depends(read_image),
+    database=Depends(db), prepared: bool = False,
+):
     if not ObjectId.is_valid(cake_id):
         fail(400, "Invalid cake ID.")
     query = {"_id": ObjectId(cake_id)}
@@ -140,8 +173,12 @@ async def add_image(cake_id: str, request: Request, submission=Depends(read_imag
         fail(400, "Send multipart field 'image' or JSON field 'imageBase64'.")
     if len(image[0]) > MAX_BYTES:
         fail(413, "Image must be no larger than 5 MiB.")
-    digest = sha256(image[0]).hexdigest()
     cakes = database.cakes
+    if not prepared:
+        if not await run_in_threadpool(cakes.find_one, query, {"_id": 1}):
+            fail(404, "Cake not found.")
+        image = await run_in_threadpool(mask_reference_upload, image)
+    digest = sha256(image[0]).hexdigest()
     existing = await run_in_threadpool(attachment_status, cakes, query, digest)
     if existing:
         return image_response(cake_id, existing, 200)
