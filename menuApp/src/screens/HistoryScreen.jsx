@@ -14,7 +14,7 @@ import {
   SafeAreaView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { Header } from '../components/Header';
 import { StatusBadge } from '../components/StatusBadge';
@@ -92,7 +92,7 @@ export const HistoryScreen = () => {
       }
 
       groupsMap[headerTitle].data.push(order);
-      groupsMap[headerTitle].totalRevenue += order.total || 0;
+      if (order.status !== 'cancelled') groupsMap[headerTitle].totalRevenue += order.total || 0;
     });
 
     return Object.values(groupsMap);
@@ -241,10 +241,9 @@ export const HistoryScreen = () => {
                 <View style={styles.cardHeader}>
                   <View>
                     <View style={styles.orderIdentRow}>
-                      <View style={styles.dailyBadge}>
-                        <Text style={styles.dailyBadgeText}>Order #{item.orderNumber || item.orderNo?.replace('ORD-', '') || '101'}</Text>
-                      </View>
-                      <Text style={styles.orderNo}>{item.orderNo}</Text>
+                      <Text style={styles.dailyBadgeText}>
+                        #{item.orderNumber || item.orderNo?.replace('ORD-', '') || '101'}
+                      </Text>
                     </View>
                     <Text style={styles.dateText}>
                       {new Date(item.startTime).toLocaleTimeString([], {
@@ -290,53 +289,61 @@ export const HistoryScreen = () => {
         /* CUSTOMERS DIRECTORY TAB */
         <FlatList
           data={filteredCustomers}
-          keyExtractor={(item) => item.id}
+          keyExtractor={(item) => item._id || item.phone}
           contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <View style={styles.customerCard}>
-              <View style={styles.customerCardTop}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{item.name.charAt(0)}</Text>
-                </View>
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <Text style={styles.custName}>{item.name}</Text>
-                  <Text style={styles.custPhone}>{item.phone}</Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.callIconBtn}
-                  onPress={() => handleCall(item.phone)}
-                >
-                  <Ionicons name="call" size={16} color={COLORS.textWhite} />
-                </TouchableOpacity>
-              </View>
+          renderItem={({ item }) => {
+            const ordersCount = item.ordersCount ?? item.totalOrders ?? 0;
+            const totalSpent = item.totalSpent ?? item.totalSpend ?? 0;
+            const lastOrderLabel = item.lastOrderDate
+              ? new Date(item.lastOrderDate).toLocaleDateString([], { day: 'numeric', month: 'short' })
+              : '—';
 
-              <View style={styles.customerStatsRow}>
-                <View style={styles.custStatItem}>
-                  <Text style={styles.custStatLabel}>Orders</Text>
-                  <Text style={styles.custStatValue}>{item.totalOrders}</Text>
+            return (
+              <View style={styles.customerCard}>
+                <View style={styles.customerCardTop}>
+                  <View style={styles.avatar}>
+                    <Text style={styles.avatarText}>{item.name.charAt(0)}</Text>
+                  </View>
+                  <View style={{ flex: 1, marginLeft: 12 }}>
+                    <Text style={styles.custName}>{item.name}</Text>
+                    <Text style={styles.custPhone}>{item.phone}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.callIconBtn}
+                    onPress={() => handleCall(item.phone)}
+                  >
+                    <Ionicons name="call" size={16} color={COLORS.textWhite} />
+                  </TouchableOpacity>
                 </View>
-                <View style={styles.custStatDivider} />
-                <View style={styles.custStatItem}>
-                  <Text style={styles.custStatLabel}>Total Spent</Text>
-                  <Text style={styles.custStatValue}>₹{item.totalSpend.toLocaleString()}</Text>
-                </View>
-                <View style={styles.custStatDivider} />
-                <View style={styles.custStatItem}>
-                  <Text style={styles.custStatLabel}>Last Order</Text>
-                  <Text style={styles.custStatValueSmall}>{item.lastOrderDate}</Text>
-                </View>
-              </View>
 
-              {item.favoriteItem && (
-                <View style={styles.favoriteBadge}>
-                  <Ionicons name="heart" size={12} color="#E11D48" />
-                  <Text style={styles.favoriteText}>
-                    Favorite: <Text style={{ fontWeight: '700' }}>{item.favoriteItem}</Text>
-                  </Text>
+                <View style={styles.customerStatsRow}>
+                  <View style={styles.custStatItem}>
+                    <Text style={styles.custStatLabel}>Orders</Text>
+                    <Text style={styles.custStatValue}>{ordersCount}</Text>
+                  </View>
+                  <View style={styles.custStatDivider} />
+                  <View style={styles.custStatItem}>
+                    <Text style={styles.custStatLabel}>Total Spent</Text>
+                    <Text style={styles.custStatValue}>₹{Number(totalSpent).toLocaleString()}</Text>
+                  </View>
+                  <View style={styles.custStatDivider} />
+                  <View style={styles.custStatItem}>
+                    <Text style={styles.custStatLabel}>Last Order</Text>
+                    <Text style={styles.custStatValueSmall}>{lastOrderLabel}</Text>
+                  </View>
                 </View>
-              )}
-            </View>
-          )}
+
+                {item.favoriteItem && (
+                  <View style={styles.favoriteBadge}>
+                    <Ionicons name="heart" size={12} color="#E11D48" />
+                    <Text style={styles.favoriteText}>
+                      Favorite: <Text style={{ fontWeight: '700' }}>{item.favoriteItem}</Text>
+                    </Text>
+                  </View>
+                )}
+              </View>
+            );
+          }}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Ionicons name="people-outline" size={44} color={COLORS.textLight} />
@@ -349,7 +356,7 @@ export const HistoryScreen = () => {
 
       {/* Order Detail Modal */}
       <OrderDetailModal
-        order={selectedOrder}
+        order={orders.find((order) => order._id === selectedOrder?._id) || selectedOrder}
         visible={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
       />
@@ -468,10 +475,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dateHeaderTitle: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 14,
+    fontWeight: '700',
     color: COLORS.textPrimary,
-    letterSpacing: 0.1,
+    letterSpacing: -0.1,
   },
   dateHeaderSummary: {
     backgroundColor: COLORS.surfaceAlt,
@@ -488,9 +496,9 @@ const styles = StyleSheet.create({
   },
   historyCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     ...SHADOWS.sm,
@@ -499,7 +507,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   orderIdentRow: {
     flexDirection: 'row',
@@ -507,21 +515,12 @@ const styles = StyleSheet.create({
     gap: 6,
     marginBottom: 2,
   },
-  dailyBadge: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
   dailyBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: COLORS.textWhite,
-  },
-  orderNo: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
+    fontFamily: FONTS.display,
+    fontSize: 17,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    letterSpacing: -0.2,
   },
   dateText: {
     fontSize: 11,
@@ -562,9 +561,11 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   amountText: {
-    fontSize: 15,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 18,
+    fontWeight: '700',
     color: COLORS.primaryDark,
+    fontVariant: ['tabular-nums'],
   },
   viewDetailsRow: {
     flexDirection: 'row',

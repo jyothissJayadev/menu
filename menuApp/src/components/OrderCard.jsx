@@ -7,11 +7,11 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { StatusBadge } from './StatusBadge';
 import { useApp } from '../context/AppContext';
 
-export const OrderCard = ({ order, onPress }) => {
+export const OrderCard = ({ order, onPress, onEdit }) => {
   const { updateOrderStatus, cancelOrder } = useApp();
 
   const getElapsedTime = (isoString) => {
@@ -32,18 +32,14 @@ export const OrderCard = ({ order, onPress }) => {
       {/* Top Header */}
       <View style={styles.cardHeader}>
         <View style={styles.orderIdent}>
-          {/* Prominent Continuous Sequential Order Badge */}
-          <View style={styles.orderBadge}>
-            <Text style={styles.orderBadgeText}>
-              Order #{order.orderNumber || order.orderNo?.replace('ORD-', '') || '101'}
-            </Text>
-          </View>
-          <Text style={styles.orderNo}>{order.orderNo}</Text>
+          <Text style={styles.orderBadgeText}>
+            #{order.orderNumber || order.orderNo?.replace('ORD-', '') || '101'}
+          </Text>
         </View>
 
         <View style={styles.headerRight}>
           <View style={styles.tablePill}>
-            <Ionicons name="calendar-outline" size={10} color={COLORS.primaryDark} />
+            <Ionicons name="calendar-outline" size={11} color={COLORS.primaryDark} />
             <Text style={styles.tablePillText}>
               {order.date ? `${order.date}${order.time ? ` • ${order.time}` : ''}` : (order.table || 'Today')}
             </Text>
@@ -103,6 +99,21 @@ export const OrderCard = ({ order, onPress }) => {
         </View>
 
         <View style={styles.buttonsGroup}>
+          {onEdit && (
+            <TouchableOpacity
+              style={styles.btnEdit}
+              onPress={(e) => {
+                e.stopPropagation();
+                onEdit(order);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Edit order details"
+            >
+              <Ionicons name="create-outline" size={14} color={COLORS.primaryDark} />
+              <Text style={styles.btnEditText}>Edit</Text>
+            </TouchableOpacity>
+          )}
+
           {/* Only forward progression buttons on card. Revert is inside the detail modal */}
           {order.status === 'pending' && (
             <>
@@ -178,9 +189,9 @@ export const OrderCard = ({ order, onPress }) => {
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     ...SHADOWS.sm,
@@ -189,29 +200,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
   orderIdent: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  orderBadge: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
   orderBadgeText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.textWhite,
-    letterSpacing: 0.2,
-  },
-  orderNo: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
+    fontFamily: FONTS.display,
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    letterSpacing: -0.3,
   },
   headerRight: {
     flexDirection: 'row',
@@ -221,15 +222,17 @@ const styles = StyleSheet.create({
   tablePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.primaryLight,
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 6,
-    gap: 3,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    gap: 4,
   },
   tablePillText: {
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '600',
     color: COLORS.primaryDark,
   },
   timeWrapper: {
@@ -239,13 +242,14 @@ const styles = StyleSheet.create({
   },
   timeText: {
     fontSize: 11,
+    fontWeight: '500',
     color: COLORS.textLight,
   },
   customerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
-    gap: 4,
+    marginBottom: 10,
+    gap: 5,
   },
   customerName: {
     fontSize: 13,
@@ -258,14 +262,15 @@ const styles = StyleSheet.create({
   },
   customerPhone: {
     fontSize: 12,
+    fontWeight: '500',
     color: COLORS.textSecondary,
   },
   itemsContainer: {
     backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginBottom: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
   },
   itemRow: {
     flexDirection: 'row',
@@ -284,38 +289,39 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   variantBadge: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#FCD34D',
-    paddingHorizontal: 5,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 6,
     paddingVertical: 1,
-    borderRadius: 4,
+    borderRadius: 5,
   },
   variantBadgeText: {
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
     color: COLORS.primaryDark,
   },
   itemPrice: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
     color: COLORS.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
   notesBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFBEB',
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: '#FEF08A',
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginBottom: 8,
-    gap: 5,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 10,
+    gap: 6,
   },
   notesText: {
     flex: 1,
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.primaryDark,
     fontWeight: '500',
   },
@@ -325,7 +331,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderTopWidth: 1,
     borderTopColor: COLORS.borderLight,
-    paddingTop: 8,
+    paddingTop: 10,
     marginTop: 2,
   },
   totalBlock: {
@@ -335,17 +341,40 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: COLORS.textLight,
     textTransform: 'uppercase',
-    fontWeight: '700',
+    fontWeight: '600',
+    letterSpacing: 0.6,
   },
   totalValue: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 19,
+    fontWeight: '700',
     color: COLORS.primaryDark,
+    fontVariant: ['tabular-nums'],
   },
   buttonsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
     gap: 6,
+    flex: 1,
+    marginLeft: 8,
+  },
+  btnEdit: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    borderRadius: 8,
+    gap: 3,
+  },
+  btnEditText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   btnReject: {
     flexDirection: 'row',

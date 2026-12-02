@@ -20,7 +20,7 @@ import { OrderDetailModal } from '../components/OrderDetailModal';
 import { CreateOrderModal } from '../components/CreateOrderModal';
 
 const FILTER_TABS = [
-  { key: 'all', label: 'All Orders' },
+  { key: 'all', label: 'All' },
   { key: 'pending', label: 'Pending', countKey: 'pendingCount' },
   { key: 'cooking', label: 'Cooking', countKey: 'cookingCount' },
   { key: 'completed', label: 'Ready', countKey: 'completedCount' },
@@ -28,11 +28,32 @@ const FILTER_TABS = [
 ];
 
 export const OrdersScreen = () => {
-  const { orders, stats, activeStatusFilter, setActiveStatusFilter, refreshData } = useApp();
+  const {
+    orders,
+    stats,
+    activeStatusFilter,
+    setActiveStatusFilter,
+    refreshData,
+    isServerConnected,
+    serverError,
+    checkServerConnection,
+    isCheckingConnection,
+  } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingOrder, setEditingOrder] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  const openNewOrderModal = () => {
+    setEditingOrder(null);
+    setIsCreateModalOpen(true);
+  };
+
+  const openEditOrderModal = (order) => {
+    setEditingOrder(order);
+    setIsCreateModalOpen(true);
+  };
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -92,7 +113,7 @@ export const OrdersScreen = () => {
         {/* Create Order Button */}
         <TouchableOpacity
           style={styles.newOrderBtn}
-          onPress={() => setIsCreateModalOpen(true)}
+          onPress={openNewOrderModal}
           activeOpacity={0.8}
         >
           <Ionicons name="add" size={18} color={COLORS.textWhite} />
@@ -151,7 +172,11 @@ export const OrdersScreen = () => {
         data={filteredOrders}
         keyExtractor={(item) => item._id}
         renderItem={({ item }) => (
-          <OrderCard order={item} onPress={() => setSelectedOrder(item)} />
+          <OrderCard
+            order={item}
+            onPress={() => setSelectedOrder(item)}
+            onEdit={openEditOrderModal}
+          />
         )}
         contentContainerStyle={styles.listContent}
         refreshControl={
@@ -163,51 +188,71 @@ export const OrdersScreen = () => {
           />
         }
         ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <View style={styles.emptyIconBg}>
-              <Ionicons name="receipt-outline" size={36} color={COLORS.primaryDark} />
-            </View>
-            <Text style={styles.emptyTitle}>No Orders Found</Text>
-            <Text style={styles.emptySubtitle}>
-              {activeStatusFilter !== 'all'
-                ? `No orders currently in '${activeStatusFilter}' status.`
-                : 'There are no active orders matching your search.'}
-            </Text>
+          isServerConnected === false ? (
+            <View style={styles.emptyContainer}>
+              <View style={[styles.emptyIconBg, { backgroundColor: '#FEE2E2' }]}>
+                <Ionicons name="cloud-offline-outline" size={36} color="#DC2626" />
+              </View>
+              <Text style={styles.emptyTitle}>Server Not Connected</Text>
+              <Text style={styles.emptySubtitle}>
+                {serverError || 'Unable to connect to the backend server. Please check your network or verify the backend is running.'}
+              </Text>
 
-            <View style={styles.emptyActionsRow}>
-              <TouchableOpacity
-                style={styles.emptyCreateBtn}
-                onPress={() => setIsCreateModalOpen(true)}
-              >
-                <Ionicons name="add-circle" size={16} color={COLORS.textWhite} />
-                <Text style={styles.emptyCreateBtnText}>Create New Order</Text>
-              </TouchableOpacity>
+              <View style={styles.emptyActionsRow}>
+                <TouchableOpacity
+                  style={[styles.emptyCreateBtn, { backgroundColor: '#DC2626' }]}
+                  onPress={checkServerConnection}
+                  disabled={isCheckingConnection}
+                >
+                  <Ionicons name="refresh" size={16} color={COLORS.textWhite} />
+                  <Text style={styles.emptyCreateBtnText}>
+                    {isCheckingConnection ? 'Connecting...' : 'Retry Connection'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
+          ) : (
+            <View style={styles.emptyContainer}>
+              <View style={styles.emptyIconBg}>
+                <Ionicons name="receipt-outline" size={36} color={COLORS.primaryDark} />
+              </View>
+              <Text style={styles.emptyTitle}>No Orders Found</Text>
+              <Text style={styles.emptySubtitle}>
+                {activeStatusFilter !== 'all'
+                  ? `No orders currently in '${activeStatusFilter}' status.`
+                  : 'There are no active orders matching your search.'}
+              </Text>
+
+              <View style={styles.emptyActionsRow}>
+                <TouchableOpacity
+                  style={styles.emptyCreateBtn}
+                  onPress={openNewOrderModal}
+                >
+                  <Ionicons name="add-circle" size={16} color={COLORS.textWhite} />
+                  <Text style={styles.emptyCreateBtnText}>Create New Order</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )
         }
       />
 
-      {/* Floating Action Button (FAB) for Quick Order Entry */}
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={() => setIsCreateModalOpen(true)}
-        activeOpacity={0.88}
-      >
-        <Ionicons name="add" size={22} color={COLORS.textWhite} />
-        <Text style={styles.fabText}>New Order</Text>
-      </TouchableOpacity>
-
       {/* Order Detail Modal */}
       <OrderDetailModal
-        order={selectedOrder}
+        order={orders.find((order) => order._id === selectedOrder?._id) || selectedOrder}
         visible={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
+        onEdit={openEditOrderModal}
       />
 
-      {/* Create Manual In-Store / Phone Order Modal */}
+      {/* Create / Edit Order Modal (webMenu-style flow) */}
       <CreateOrderModal
         visible={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
+        editingOrder={editingOrder}
+        onClose={() => {
+          setIsCreateModalOpen(false);
+          setEditingOrder(null);
+        }}
       />
     </SafeAreaView>
   );
@@ -246,13 +291,14 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: 12,
-    gap: 4,
+    gap: 5,
     ...SHADOWS.sm,
   },
   newOrderBtnText: {
     color: COLORS.textWhite,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   searchInput: {
     flex: 1,
@@ -318,7 +364,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 24,
   },
   emptyContainer: {
     alignItems: 'center',
@@ -369,24 +415,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.textWhite,
-  },
-  fab: {
-    position: 'absolute',
-    bottom: 24,
-    right: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 28,
-    gap: 6,
-    ...SHADOWS.lg,
-    zIndex: 99,
-  },
-  fabText: {
-    color: COLORS.textWhite,
-    fontSize: 13,
-    fontWeight: '800',
   },
 });

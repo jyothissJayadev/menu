@@ -1,0 +1,249 @@
+{
+  "categories": [
+    {
+      "name": "Birthday & Celebration",
+      "position": 1,
+      "_id": 3
+    },
+    {
+      "name": "Cheesecakes & Mousse",
+      "position": 2,
+      "_id": 4
+    },
+    {
+      "name": "Pastries & Tarts",
+      "position": 3,
+      "_id": 5
+    },
+    {
+      "name": "Cupcakes & Brownies",
+      "position": 4,
+      "_id": 6
+    },
+    {
+      "name": "Beverages & Shakes",
+      "position": 5,
+      "_id": 7
+    }
+  ],
+  "items": [
+    {
+      "categoryId": 3,
+      "name": "Belgian Truffle Chocolate Cake",
+      "description": "Layered rich dark Belgian chocolate ganache with moist sponge cake.",
+      "price": 750,
+      "offer": true,
+      "offerPrice": 750,
+      "available": true,
+      "image": "https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=500&auto=format&fit=crop&q=60",
+      "variants": [
+        {
+          "weight": "0.5 kg",
+          "price": 450
+        },
+        {
+          "weight": "1 kg",
+          "price": 750
+        },
+        {
+          "weight": "1.5 kg",
+          "price": 1100
+        },
+        {
+          "weight": "2 kg",
+          "price": 1450
+        }
+      ],
+      "_id": 8
+    },
+    {
+      "categoryId": 3,
+      "name": "Red Velvet Cream Cheese Cake",
+      "description": "Classic crimson cocoa sponge topped with luxurious whipped Philadelphia cheese.",
+      "price": 550,
+      "offer": false,
+      "offerPrice": null,
+      "available": true,
+      "image": "https://images.unsplash.com/photo-1616541823729-00fe0aacd32c?w=500&auto=format&fit=crop&q=60",
+      "variants": [
+        {
+          "weight": "0.5 kg",
+          "price": 400
+        },
+        {
+          "weight": "1 kg",
+          "price": 750
+        },
+        {
+          "weight": "2 kg",
+          "price": 1400
+        }
+      ],
+      "_id": 9
+    },
+    {
+      "categoryId": 4,
+      "name": "New York Baked Blueberry Cheesecake",
+      "description": "Rich velvety baked cream cheese base crowned with house-made wild blueberry compote.",
+      "price": 280,
+      "offer": true,
+      "offerPrice": 280,
+      "available": true,
+      "image": "https://images.unsplash.com/photo-1533134242443-d4fd215305ad?w=500&auto=format&fit=crop&q=60",
+      "variants": [
+        {
+          "weight": "1/2 kg",
+          "price": 480
+        },
+        {
+          "weight": "1 kg",
+          "price": 900
+        }
+      ],
+      "_id": 10
+    },
+    {
+      "categoryId": 4,
+      "name": "Biscoff Lotus Mousse Cake",
+      "description": "Fluffy caramelized Lotus biscuit mousse infused with creamy white chocolate.",
+      "price": 340,
+      "offer": false,
+      "offerPrice": null,
+      "available": true,
+      "image": "https://images.unsplash.com/photo-1588195538326-c5b1e9f80a1b?w=500&auto=format&fit=crop&q=60",
+      "variants": [
+        {
+          "weight": "1/2 kg",
+          "price": 500
+        },
+        {
+          "weight": "1 kg",
+          "price": 950
+        }
+      ],
+      "_id": 11
+    },
+    {
+      "categoryId": 5,
+      "name": "French Butter Croissant",
+      "description": "Golden, flaky, 27-layer laminated puff pastry baked with pure European churned butter.",
+      "price": 140,
+      "offer": false,
+      "offerPrice": null,
+      "available": true,
+      "image": "https://images.unsplash.com/photo-1555507036-ab1f4038808a?w=500&auto=format&fit=crop&q=60",
+      "_id": 12
+    },
+    {
+      "categoryId": 6,
+      "name": "Salted Caramel Hazelnut Cupcake (Pack of 2)",
+      "description": "Moist vanilla bean sponge filled with molten salted caramel & toasted hazelnuts.",
+      "price": 190,
+      "offer": true,
+      "offerPrice": 160,
+      "available": true,
+      "image": "https://images.unsplash.com/photo-1576618148400-f54bed99fcfd?w=500&auto=format&fit=crop&q=60",
+      "_id": 13
+    },
+    {
+      "categoryId": 7,
+      "name": "Iced Hazelnut Mocha Latte",
+      "description": "Double espresso pulled over Dutch dark chocolate, roasted hazelnut syrup & oat milk.",
+      "price": 210,
+      "offer": false,
+      "offerPrice": null,
+      "available": true,
+      "image": "https://images.unsplash.com/photo-1517701550927-30cf4ba1dba5?w=500&auto=format&fit=crop&q=60",
+      "_id": 14
+    }
+  ],
+  "orders": [
+    {
+      "orderNumber": 101,
+      "orderNo": "ORD-101",
+      "table": "Table 4",
+      "name": "Aarav Sharma",
+      "phone": "+91 98765 43210",
+      "notes": "Please write \"Happy 21st Birthday Sneha\" in golden frosting on the cake.",
+      "status": "pending",
+      "total": 910,
+      "startTime": {
+        "minutesBefore": 15
+      },
+      "items": [
+        {
+          "itemId": 8,
+          "name": "Belgian Truffle Chocolate Cake",
+          "qty": 1,
+          "price": 750,
+          "addons": []
+        },
+        {
+          "itemId": 13,
+          "name": "Salted Caramel Hazelnut Cupcake (Pack of 2)",
+          "qty": 1,
+          "price": 160,
+          "addons": []
+        }
+      ],
+      "_id": 15
+    },
+    {
+      "orderNumber": 102,
+      "orderNo": "ORD-102",
+      "table": "Takeaway",
+      "name": "Priya Nambiar",
+      "phone": "+91 94471 22890",
+      "notes": "Pre-ordered yesterday for 7 PM pickup. Include wooden cutlery.",
+      "status": "cooking",
+      "total": 550,
+      "startTime": {
+        "minutesBefore": 35
+      },
+      "items": [
+        {
+          "itemId": 9,
+          "name": "Red Velvet Cream Cheese Cake",
+          "qty": 1,
+          "price": 550,
+          "addons": []
+        }
+      ],
+      "_id": 16
+    },
+    {
+      "orderNumber": 103,
+      "orderNo": "ORD-103",
+      "table": "Table 2",
+      "name": "Rohan Verma",
+      "phone": "+91 98200 11234",
+      "notes": "Extra cold latte with less ice please.",
+      "status": "completed",
+      "total": 490,
+      "startTime": {
+        "minutesBefore": 60
+      },
+      "endTime": {
+        "minutesBefore": 25
+      },
+      "durationMinutes": 35,
+      "items": [
+        {
+          "itemId": 10,
+          "name": "New York Baked Blueberry Cheesecake",
+          "qty": 1,
+          "price": 280,
+          "addons": []
+        },
+        {
+          "itemId": 14,
+          "name": "Iced Hazelnut Mocha Latte",
+          "qty": 1,
+          "price": 210,
+          "addons": []
+        }
+      ],
+      "_id": 17
+    }
+  ]
+}

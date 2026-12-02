@@ -1,7 +1,6 @@
 // src/components/StatusBadge.jsx
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 
 export const StatusBadge = ({ status = 'pending', size = 'normal' }) => {
@@ -15,17 +14,12 @@ export const StatusBadge = ({ status = 'pending', size = 'normal' }) => {
         {
           backgroundColor: config.bg,
           borderColor: config.border,
-          paddingVertical: isSmall ? 2 : 4,
-          paddingHorizontal: isSmall ? 6 : 10,
+          paddingVertical: isSmall ? 3 : 5,
+          paddingHorizontal: isSmall ? 8 : 10,
         },
       ]}
     >
-      <Ionicons
-        name={config.icon}
-        size={isSmall ? 12 : 14}
-        color={config.text}
-        style={{ marginRight: 4 }}
-      />
+      <View style={[styles.dot, { backgroundColor: config.text }]} />
       <Text
         style={[
           styles.label,
@@ -48,9 +42,15 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     alignSelf: 'flex-start',
+    gap: 5,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   label: {
-    fontWeight: '700',
-    textTransform: 'capitalize',
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
 });

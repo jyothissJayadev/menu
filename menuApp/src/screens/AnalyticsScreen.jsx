@@ -1,56 +1,375 @@
 // src/screens/AnalyticsScreen.jsx
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Modal,
   View,
   Text,
   StyleSheet,
   ScrollView,
+  TouchableOpacity,
   SafeAreaView,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { Header } from '../components/Header';
 
-export const AnalyticsScreen = () => {
-  const { stats, orders, items, categories } = useApp();
+const COMPLETED_STATUSES = ['completed', 'served', 'delivered'];
 
-  // Hourly volume calculated dynamically from real orders in database
-  const hourlyData = useMemo(() => {
+const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const IST_HOUR_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
+const WEEKDAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function toISO(year, monthIndex, day) {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function shiftISO(iso, deltaDays) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + deltaDays);
+  return toISO(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
+function getWeekBounds(anchorISO) {
+  const [y, m, d] = anchorISO.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const monOffset = (dt.getDay() + 6) % 7;
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const dayDt = new Date(y, m - 1, d - monOffset + i);
+    days.push(toISO(dayDt.getFullYear(), dayDt.getMonth(), dayDt.getDate()));
+  }
+  return { startISO: days[0], endISO: days[6], days };
+}
+
+function formatShortDate(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+function formatFullDate(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function buildPastMonths(todayISO, count = 6) {
+  const [ty, tm] = todayISO.split('-').map(Number);
+  const months = [];
+  for (let offset = 0; offset < count; offset++) {
+    const d = new Date(ty, tm - 1 - offset, 1);
+    const year = d.getFullYear();
+    const month = d.getMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const leadingBlanks = (d.getDay() + 6) % 7;
+
+    const cells = [];
+    for (let i = 0; i < leadingBlanks; i++) {
+      cells.push({ key: `blank-${year}-${month}-${i}`, blank: true });
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = toISO(year, month, day);
+      cells.push({
+        key: iso,
+        blank: false,
+        day,
+        iso,
+        isFuture: iso > todayISO,
+        isToday: iso === todayISO,
+      });
+    }
+    months.push({
+      key: `${year}-${month}`,
+      label: `${MONTH_NAMES[month]} ${year}`,
+      cells,
+    });
+  }
+  return months;
+}
+
+const AnalyticsDateModal = ({ visible, selectedISO, todayISO, onClose, onSelect }) => {
+  const months = useMemo(() => buildPastMonths(todayISO, 6), [todayISO]);
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <View style={styles.modalSheet}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Select Analytics Date</Text>
+            <TouchableOpacity style={styles.modalCloseBtn} onPress={onClose}>
+              <Ionicons name="close" size={20} color={COLORS.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.weekHeader}>
+            {WEEKDAYS_MON_FIRST.map((day) => (
+              <Text key={day} style={styles.weekDayText}>
+                {day}
+              </Text>
+            ))}
+          </View>
+
+          <ScrollView contentContainerStyle={styles.calendarContent}>
+            {months.map((month) => (
+              <View key={month.key} style={styles.monthBlock}>
+                <Text style={styles.monthLabel}>{month.label}</Text>
+                <View style={styles.daysGrid}>
+                  {month.cells.map((cell) => {
+                    if (cell.blank) {
+                      return <View key={cell.key} style={styles.dayCellWrap} />;
+                    }
+                    if (cell.isFuture) {
+                      return (
+                        <View key={cell.key} style={styles.dayCellWrap}>
+                          <Text style={styles.dayTextDisabled}>{cell.day}</Text>
+                        </View>
+                      );
+                    }
+                    const isSelected = cell.iso === selectedISO;
+                    return (
+                      <View key={cell.key} style={styles.dayCellWrap}>
+                        <TouchableOpacity
+                          style={[
+                            styles.dayBtn,
+                            cell.isToday && !isSelected && styles.dayBtnToday,
+                            isSelected && styles.dayBtnSelected,
+                          ]}
+                          onPress={() => {
+                            onSelect(cell.iso);
+                            onClose();
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <Text
+                            style={[
+                              styles.dayText,
+                              cell.isToday && !isSelected && styles.dayTextToday,
+                              isSelected && styles.dayTextSelected,
+                            ]}
+                          >
+                            {cell.day}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+export const AnalyticsScreen = () => {
+  const { orders, items, categories } = useApp();
+  const todayISO = IST_DATE_FMT.format(new Date());
+  const [todayYear, todayMonth] = todayISO.split('-').map(Number);
+
+  const [periodMode, setPeriodMode] = useState('today'); // 'today' | 'date' | 'week' | 'month'
+  const [selectedDateISO, setSelectedDateISO] = useState(todayISO);
+  const [weekAnchorISO, setWeekAnchorISO] = useState(todayISO);
+  const [monthCursor, setMonthCursor] = useState({ year: todayYear, monthIndex: todayMonth - 1 });
+  const [dateModalOpen, setDateModalOpen] = useState(false);
+
+  const activeRange = useMemo(() => {
+    if (periodMode === 'today') {
+      return {
+        startISO: todayISO,
+        endISO: todayISO,
+        label: `Today • ${formatShortDate(todayISO)}`,
+        revenueLabel: "Today's Revenue",
+      };
+    }
+    if (periodMode === 'date') {
+      return {
+        startISO: selectedDateISO,
+        endISO: selectedDateISO,
+        label: formatFullDate(selectedDateISO),
+        revenueLabel:
+          selectedDateISO === todayISO ? "Today's Revenue" : `${formatShortDate(selectedDateISO)} Revenue`,
+      };
+    }
+    if (periodMode === 'week') {
+      const bounds = getWeekBounds(weekAnchorISO);
+      return {
+        ...bounds,
+        label: `${formatShortDate(bounds.startISO)} – ${formatShortDate(bounds.endISO)}`,
+        revenueLabel: 'Weekly Revenue',
+      };
+    }
+    const { year, monthIndex } = monthCursor;
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    return {
+      startISO: toISO(year, monthIndex, 1),
+      endISO: toISO(year, monthIndex, daysInMonth),
+      year,
+      monthIndex,
+      daysInMonth,
+      label: `${MONTH_NAMES[monthIndex]} ${year}`,
+      revenueLabel: 'Monthly Revenue',
+    };
+  }, [periodMode, todayISO, selectedDateISO, weekAnchorISO, monthCursor]);
+
+  // Only completed orders ('completed', 'served', 'delivered') within the selected period
+  const completedOrdersInRange = useMemo(() => {
+    return orders.filter((order) => {
+      if (!COMPLETED_STATUSES.includes(order.status)) return false;
+      const dateVal = order.createdAt || order.startTime;
+      if (!dateVal) return false;
+      const d = new Date(dateVal);
+      if (isNaN(d.getTime())) return false;
+      const orderISO = IST_DATE_FMT.format(d);
+      return orderISO >= activeRange.startISO && orderISO <= activeRange.endISO;
+    });
+  }, [orders, activeRange]);
+
+  const metrics = useMemo(() => {
+    const revenue = completedOrdersInRange.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const count = completedOrdersInRange.length;
+    const durations = completedOrdersInRange
+      .filter((o) => Number(o.durationMinutes) > 0)
+      .map((o) => Number(o.durationMinutes));
+    const avgPrep = durations.length
+      ? Math.round(durations.reduce((sum, v) => sum + v, 0) / durations.length)
+      : 0;
+    const readyCount = completedOrdersInRange.filter((o) =>
+      ['completed', 'served'].includes(o.status)
+    ).length;
+    const deliveredCount = completedOrdersInRange.filter((o) => o.status === 'delivered').length;
+
+    return {
+      revenue,
+      count,
+      avgOrderValue: count > 0 ? Math.round(revenue / count) : 0,
+      avgPrepMinutes: avgPrep,
+      readyCount,
+      deliveredCount,
+    };
+  }, [completedOrdersInRange]);
+
+  // Chart data adapted for Today/Date (hourly), Week (Mon-Sun), or Month (Weeks 1-5)
+  const chartModel = useMemo(() => {
+    if (periodMode === 'today' || periodMode === 'date') {
+      const buckets = [
+        { label: '10 AM', startH: 0, endH: 11, orders: 0 },
+        { label: '12 PM', startH: 11, endH: 13, orders: 0 },
+        { label: '2 PM', startH: 13, endH: 15, orders: 0 },
+        { label: '4 PM', startH: 15, endH: 17, orders: 0 },
+        { label: '6 PM', startH: 17, endH: 19, orders: 0 },
+        { label: '8 PM', startH: 19, endH: 24, orders: 0 },
+      ];
+
+      completedOrdersInRange.forEach((o) => {
+        const d = new Date(o.createdAt || o.startTime);
+        const h = Number(IST_HOUR_FMT.format(d));
+        const b = buckets.find((slot) => h >= slot.startH && h < slot.endH);
+        if (b) b.orders += 1;
+      });
+
+      const maxOrders = Math.max(1, ...buckets.map((b) => b.orders));
+      const bars = buckets.map((b) => ({
+        label: b.label,
+        orders: b.orders,
+        height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 8,
+      }));
+      const top = [...bars].sort((a, b) => b.orders - a.orders)[0];
+
+      return {
+        title: 'Peak Completed Hours',
+        subtitle: `Completed orders on ${periodMode === 'today' ? 'today' : formatShortDate(selectedDateISO)}`,
+        peakLabel: top && top.orders > 0 ? `Peak: ${top.label}` : 'No Completed Orders',
+        bars,
+      };
+    }
+
+    if (periodMode === 'week') {
+      const days = activeRange.days || [];
+      const barsRaw = days.map((iso, idx) => ({
+        iso,
+        label: WEEKDAYS_MON_FIRST[idx],
+        orders: 0,
+      }));
+
+      completedOrdersInRange.forEach((o) => {
+        const orderISO = IST_DATE_FMT.format(new Date(o.createdAt || o.startTime));
+        const slot = barsRaw.find((b) => b.iso === orderISO);
+        if (slot) slot.orders += 1;
+      });
+
+      const maxOrders = Math.max(1, ...barsRaw.map((b) => b.orders));
+      const bars = barsRaw.map((b) => ({
+        label: b.label,
+        orders: b.orders,
+        height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 8,
+      }));
+      const top = [...bars].sort((a, b) => b.orders - a.orders)[0];
+
+      return {
+        title: 'Weekly Completed Orders',
+        subtitle: activeRange.label,
+        peakLabel: top && top.orders > 0 ? `Best Day: ${top.label}` : 'No Completed Orders',
+        bars,
+      };
+    }
+
+    // Month mode: Group into Weeks 1..5
     const buckets = [
-      { hour: '10 AM', startH: 9, endH: 11, orders: 0 },
-      { hour: '12 PM', startH: 11, endH: 13, orders: 0 },
-      { hour: '2 PM', startH: 13, endH: 15, orders: 0 },
-      { hour: '4 PM', startH: 15, endH: 17, orders: 0 },
-      { hour: '6 PM', startH: 17, endH: 19, orders: 0 },
-      { hour: '8 PM', startH: 19, endH: 21, orders: 0 },
+      { label: 'Wk 1', minD: 1, maxD: 7, orders: 0 },
+      { label: 'Wk 2', minD: 8, maxD: 14, orders: 0 },
+      { label: 'Wk 3', minD: 15, maxD: 21, orders: 0 },
+      { label: 'Wk 4', minD: 22, maxD: 28, orders: 0 },
+      { label: 'Wk 5', minD: 29, maxD: 31, orders: 0 },
     ];
 
-    orders.forEach((o) => {
-      const dateVal = o.createdAt || o.startTime;
-      if (!dateVal) return;
-      const d = new Date(dateVal);
-      if (isNaN(d.getTime())) return;
-      const h = d.getHours();
-      const b = buckets.find((b) => h >= b.startH && h < b.endH);
-      if (b) b.orders += 1;
+    completedOrdersInRange.forEach((o) => {
+      const orderISO = IST_DATE_FMT.format(new Date(o.createdAt || o.startTime));
+      const dayNum = Number(orderISO.split('-')[2]);
+      const slot = buckets.find((b) => dayNum >= b.minD && dayNum <= b.maxD);
+      if (slot) slot.orders += 1;
     });
 
     const maxOrders = Math.max(1, ...buckets.map((b) => b.orders));
-    return buckets.map((b) => ({
-      hour: b.hour,
+    const bars = buckets.map((b) => ({
+      label: b.label,
       orders: b.orders,
-      height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 10,
+      height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 8,
     }));
-  }, [orders]);
+    const top = [...bars].sort((a, b) => b.orders - a.orders)[0];
 
-  const peakHourText = useMemo(() => {
-    const sorted = [...hourlyData].sort((a, b) => b.orders - a.orders);
-    if (!sorted[0] || sorted[0].orders === 0) return 'No Peak Data';
-    return `Peak: ${sorted[0].hour}`;
-  }, [hourlyData]);
+    return {
+      title: 'Monthly Completed Orders',
+      subtitle: activeRange.label,
+      peakLabel: top && top.orders > 0 ? `Peak: ${top.label}` : 'No Completed Orders',
+      bars,
+    };
+  }, [periodMode, selectedDateISO, activeRange, completedOrdersInRange]);
 
-  // Dynamically compute Best Selling Cakes leaderboard from live database orders
+  // Top Selling Cakes computed strictly from completed orders in the selected period
   const topSellers = useMemo(() => {
     const catMap = {};
     (categories || []).forEach((c) => {
@@ -62,8 +381,7 @@ export const AnalyticsScreen = () => {
     });
 
     const itemMap = {};
-    orders.forEach((o) => {
-      if (o.status === 'cancelled') return;
+    completedOrdersInRange.forEach((o) => {
       (o.items || []).forEach((it) => {
         const key = it.name || 'Special Cake';
         if (!itemMap[key]) {
@@ -74,15 +392,14 @@ export const AnalyticsScreen = () => {
             revenue: 0,
           };
         }
-        itemMap[key].sold += Number(it.qty) || 1;
-        itemMap[key].revenue += (Number(it.price) || 0) * (Number(it.qty) || 1);
+        const qty = Number(it.qty) || 1;
+        itemMap[key].sold += qty;
+        itemMap[key].revenue += (Number(it.price) || 0) * qty;
       });
     });
 
     const list = Object.values(itemMap);
-    if (list.length === 0) {
-      return [];
-    }
+    if (list.length === 0) return [];
     list.sort((a, b) => b.sold - a.sold);
     const totalSold = list.reduce((s, i) => s + i.sold, 0) || 1;
     return list.slice(0, 5).map((it) => ({
@@ -92,74 +409,171 @@ export const AnalyticsScreen = () => {
       revenue: `₹${it.revenue.toLocaleString()}`,
       percentage: Math.round((it.sold / totalSold) * 100),
     }));
-  }, [orders, items, categories]);
+  }, [completedOrdersInRange, items, categories]);
+
+  const stepMonth = (delta) => {
+    setMonthCursor((prev) => {
+      const next = new Date(prev.year, prev.monthIndex + delta, 1);
+      const nextYear = next.getFullYear();
+      const nextMonthIdx = next.getMonth();
+      if (nextYear > todayYear || (nextYear === todayYear && nextMonthIdx > todayMonth - 1)) {
+        return prev;
+      }
+      return { year: nextYear, monthIndex: nextMonthIdx };
+    });
+  };
+
+  const canStepNext =
+    periodMode === 'date'
+      ? selectedDateISO < todayISO
+      : periodMode === 'week'
+      ? activeRange.endISO < todayISO
+      : periodMode === 'month'
+      ? monthCursor.year < todayYear || monthCursor.monthIndex < todayMonth - 1
+      : false;
+
+  const handleStepPeriod = (delta) => {
+    if (periodMode === 'date') {
+      const next = shiftISO(selectedDateISO, delta);
+      if (next <= todayISO) setSelectedDateISO(next);
+    } else if (periodMode === 'week') {
+      const nextAnchor = shiftISO(weekAnchorISO, delta * 7);
+      const nextBounds = getWeekBounds(nextAnchor);
+      if (nextBounds.startISO <= todayISO) setWeekAnchorISO(nextAnchor);
+    } else if (periodMode === 'month') {
+      stepMonth(delta);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <Header
-        title="Analytics & Sales Stats"
-        subtitle="Real-time revenue, kitchen speed, and cake performance"
-      />
+      <Header />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Period Filter Switcher */}
+        <View style={styles.periodCard}>
+          <View style={styles.segmentRow}>
+            {[
+              { key: 'today', label: 'Today' },
+              { key: 'date', label: 'Date' },
+              { key: 'week', label: 'Week' },
+              { key: 'month', label: 'Month' },
+            ].map((tab) => {
+              const active = periodMode === tab.key;
+              return (
+                <TouchableOpacity
+                  key={tab.key}
+                  style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                  onPress={() => setPeriodMode(tab.key)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Date / Week / Month Navigator */}
+          <View style={styles.rangeNavigator}>
+            {periodMode !== 'today' ? (
+              <TouchableOpacity
+                style={styles.navArrowBtn}
+                onPress={() => handleStepPeriod(-1)}
+                accessibilityLabel="Previous period"
+              >
+                <Ionicons name="chevron-back" size={16} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.navSpacer} />
+            )}
+
+            <TouchableOpacity
+              style={styles.rangeCenterBtn}
+              disabled={periodMode !== 'date'}
+              onPress={() => periodMode === 'date' && setDateModalOpen(true)}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="calendar-outline" size={14} color={COLORS.primary} />
+              <Text style={styles.rangeLabelText}>{activeRange.label}</Text>
+              {periodMode === 'date' && (
+                <Ionicons name="chevron-down" size={13} color={COLORS.textSecondary} />
+              )}
+            </TouchableOpacity>
+
+            {periodMode !== 'today' ? (
+              <TouchableOpacity
+                style={[styles.navArrowBtn, !canStepNext && { opacity: 0.35 }]}
+                disabled={!canStepNext}
+                onPress={() => canStepNext && handleStepPeriod(1)}
+                accessibilityLabel="Next period"
+              >
+                <Ionicons name="chevron-forward" size={16} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.navSpacer} />
+            )}
+          </View>
+
+          <Text style={styles.completedOnlyNote}>
+            Showing completed &amp; delivered orders only
+          </Text>
+        </View>
+
         {/* Metric Cards Grid */}
         <View style={styles.metricsGrid}>
-          {/* Revenue */}
-          <View style={[styles.metricCard, { borderLeftColor: COLORS.primary, borderLeftWidth: 4 }]}>
+          <View style={styles.metricCard}>
             <View style={styles.metricIconWrap}>
-              <Ionicons name="cash" size={20} color={COLORS.primary} />
+              <Ionicons name="cash-outline" size={18} color={COLORS.primary} />
             </View>
-            <Text style={styles.metricLabel}>Today's Revenue</Text>
-            <Text style={styles.metricValue}>₹{stats.todayRevenue.toLocaleString()}</Text>
-            <Text style={styles.metricTrend}>↑ +18% vs yesterday</Text>
+            <Text style={styles.metricLabel}>{activeRange.revenueLabel}</Text>
+            <Text style={styles.metricValue}>₹{metrics.revenue.toLocaleString()}</Text>
           </View>
 
-          {/* Total Orders */}
-          <View style={[styles.metricCard, { borderLeftColor: COLORS.info, borderLeftWidth: 4 }]}>
-            <View style={[styles.metricIconWrap, { backgroundColor: COLORS.infoLight }]}>
-              <Ionicons name="receipt" size={20} color={COLORS.info} />
-            </View>
-            <Text style={styles.metricLabel}>Total Orders Today</Text>
-            <Text style={styles.metricValue}>{stats.totalOrdersToday}</Text>
-            <Text style={styles.metricSub}>Active in system</Text>
-          </View>
-
-          {/* Average Order Value */}
-          <View style={[styles.metricCard, { borderLeftColor: COLORS.success, borderLeftWidth: 4 }]}>
+          <View style={styles.metricCard}>
             <View style={[styles.metricIconWrap, { backgroundColor: COLORS.successLight }]}>
-              <Ionicons name="pie-chart" size={20} color={COLORS.success} />
+              <Ionicons name="checkmark-done-outline" size={18} color={COLORS.success} />
+            </View>
+            <Text style={styles.metricLabel}>Completed Orders</Text>
+            <Text style={styles.metricValue}>{metrics.count}</Text>
+            <Text style={styles.metricSub}>Ready &amp; delivered</Text>
+          </View>
+
+          <View style={styles.metricCard}>
+            <View style={[styles.metricIconWrap, { backgroundColor: COLORS.infoLight }]}>
+              <Ionicons name="pie-chart-outline" size={18} color={COLORS.info} />
             </View>
             <Text style={styles.metricLabel}>Avg. Order Value</Text>
-            <Text style={styles.metricValue}>₹{stats.averageOrderValue}</Text>
-            <Text style={styles.metricSub}>Per transaction</Text>
+            <Text style={styles.metricValue}>₹{metrics.avgOrderValue}</Text>
+            <Text style={styles.metricSub}>Per completed order</Text>
           </View>
 
-          {/* Average Prep Time */}
-          <View style={[styles.metricCard, { borderLeftColor: COLORS.accent, borderLeftWidth: 4 }]}>
-            <View style={[styles.metricIconWrap, { backgroundColor: '#FEF3C7' }]}>
-              <Ionicons name="timer" size={20} color={COLORS.accent} />
+          <View style={styles.metricCard}>
+            <View style={[styles.metricIconWrap, { backgroundColor: COLORS.primaryLight }]}>
+              <Ionicons name="timer-outline" size={18} color={COLORS.accent} />
             </View>
             <Text style={styles.metricLabel}>Avg. Kitchen Speed</Text>
-            <Text style={styles.metricValue}>{stats.avgPrepTimeMinutes} mins</Text>
+            <Text style={styles.metricValue}>{metrics.avgPrepMinutes} mins</Text>
             <Text style={styles.metricSub}>Order to ready</Text>
           </View>
         </View>
 
-        {/* Hourly Peak Time Chart */}
+        {/* Volume Breakdown Chart */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <View>
-              <Text style={styles.sectionTitle}>Peak Order Hours (Today)</Text>
-              <Text style={styles.sectionSubtitle}>Busiest order times for kitchen staffing</Text>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.sectionTitle}>{chartModel.title}</Text>
+              <Text style={styles.sectionSubtitle}>{chartModel.subtitle}</Text>
             </View>
             <View style={styles.peakPill}>
-              <Ionicons name="flame" size={12} color={COLORS.primaryDark} />
-              <Text style={styles.peakPillText}>{peakHourText}</Text>
+              <Ionicons name="sparkles" size={11} color={COLORS.primaryDark} />
+              <Text style={styles.peakPillText}>{chartModel.peakLabel}</Text>
             </View>
           </View>
 
           <View style={styles.barChartContainer}>
-            {hourlyData.map((item, idx) => (
+            {chartModel.bars.map((item, idx) => (
               <View key={idx} style={styles.barColumn}>
                 <Text style={styles.barValue}>{item.orders}</Text>
                 <View style={styles.barTrack}>
@@ -168,39 +582,34 @@ export const AnalyticsScreen = () => {
                       styles.barFill,
                       {
                         height: `${item.height}%`,
-                        backgroundColor: item.height >= 80 ? COLORS.primary : COLORS.primaryLight,
+                        backgroundColor:
+                          item.orders > 0 && item.height >= 75 ? COLORS.primary : COLORS.primaryLight,
                       },
                     ]}
                   />
                 </View>
-                <Text style={styles.barHour}>{item.hour}</Text>
+                <Text style={styles.barHour}>{item.label}</Text>
               </View>
             ))}
           </View>
         </View>
 
-        {/* Order Status Breakdown */}
+        {/* Completed Orders Stage Split */}
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Order Fulfillment Ratio</Text>
-          <Text style={styles.sectionSubtitle}>Breakdown across current workflow stages</Text>
+          <Text style={styles.sectionTitle}>Completed Orders Breakdown</Text>
+          <Text style={styles.sectionSubtitle}>Ready for pickup vs. delivered in this period</Text>
 
           <View style={styles.ratioBar}>
             <View
               style={[
                 styles.ratioSegment,
-                { flex: Math.max(1, stats.completedCount + stats.deliveredCount), backgroundColor: COLORS.success },
+                { flex: Math.max(1, metrics.deliveredCount), backgroundColor: COLORS.success },
               ]}
             />
             <View
               style={[
                 styles.ratioSegment,
-                { flex: Math.max(1, stats.cookingCount), backgroundColor: COLORS.info },
-              ]}
-            />
-            <View
-              style={[
-                styles.ratioSegment,
-                { flex: Math.max(1, stats.pendingCount), backgroundColor: COLORS.accent },
+                { flex: Math.max(1, metrics.readyCount), backgroundColor: COLORS.primary },
               ]}
             />
           </View>
@@ -208,35 +617,29 @@ export const AnalyticsScreen = () => {
           <View style={styles.legendRow}>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: COLORS.success }]} />
-              <Text style={styles.legendText}>
-                Ready & Delivered ({stats.completedCount + stats.deliveredCount})
-              </Text>
+              <Text style={styles.legendText}>Delivered ({metrics.deliveredCount})</Text>
             </View>
             <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: COLORS.info }]} />
-              <Text style={styles.legendText}>In Kitchen ({stats.cookingCount})</Text>
-            </View>
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: COLORS.accent }]} />
-              <Text style={styles.legendText}>Pending ({stats.pendingCount})</Text>
+              <View style={[styles.legendDot, { backgroundColor: COLORS.primary }]} />
+              <Text style={styles.legendText}>Ready ({metrics.readyCount})</Text>
             </View>
           </View>
         </View>
 
         {/* Top 5 Best Selling Cakes */}
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Top Selling Cakes & Bakes</Text>
-          <Text style={styles.sectionSubtitle}>Highest demand items driving revenue</Text>
+          <Text style={styles.sectionTitle}>Top Selling Cakes</Text>
+          <Text style={styles.sectionSubtitle}>Best performers from completed orders</Text>
 
           <View style={styles.sellersList}>
             {topSellers.length === 0 ? (
               <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-                <Ionicons name="stats-chart-outline" size={32} color={COLORS.textLight} />
+                <Ionicons name="stats-chart-outline" size={30} color={COLORS.textLight} />
                 <Text style={{ fontSize: 13, color: COLORS.textSecondary, marginTop: 8, fontWeight: '600' }}>
-                  No Cake Sales Recorded Yet
+                  No Completed Cake Sales
                 </Text>
                 <Text style={{ fontSize: 11, color: COLORS.textLight, marginTop: 2, textAlign: 'center' }}>
-                  Live sales leaderboard will populate as customer orders are placed.
+                  Completed orders in this period will populate the leaderboard.
                 </Text>
               </View>
             ) : (
@@ -247,7 +650,9 @@ export const AnalyticsScreen = () => {
                   </View>
                   <View style={{ flex: 1, marginHorizontal: 10 }}>
                     <Text style={styles.cakeName}>{cake.name}</Text>
-                    <Text style={styles.cakeCategory}>{cake.category} • {cake.sold} {cake.sold === 1 ? 'order' : 'orders'}</Text>
+                    <Text style={styles.cakeCategory}>
+                      {cake.category} • {cake.sold} {cake.sold === 1 ? 'cake' : 'cakes'}
+                    </Text>
                     <View style={styles.progressBar}>
                       <View
                         style={[
@@ -267,6 +672,14 @@ export const AnalyticsScreen = () => {
           </View>
         </View>
       </ScrollView>
+
+      <AnalyticsDateModal
+        visible={dateModalOpen}
+        selectedISO={selectedDateISO}
+        todayISO={todayISO}
+        onClose={() => setDateModalOpen(false)}
+        onSelect={setSelectedDateISO}
+      />
     </SafeAreaView>
   );
 };
@@ -280,6 +693,83 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 40,
   },
+  periodCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    padding: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    gap: 10,
+    ...SHADOWS.sm,
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 12,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  segmentBtnActive: {
+    backgroundColor: COLORS.surface,
+    ...SHADOWS.sm,
+  },
+  segmentText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  segmentTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+  },
+  rangeNavigator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  navArrowBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navSpacer: {
+    width: 32,
+  },
+  rangeCenterBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: COLORS.background,
+  },
+  rangeLabelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  completedOnlyNote: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: COLORS.textLight,
+    textAlign: 'center',
+  },
   metricsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -290,8 +780,8 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: '45%',
     backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    padding: 14,
+    borderRadius: 18,
+    padding: 16,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     ...SHADOWS.sm,
@@ -299,38 +789,35 @@ const styles = StyleSheet.create({
   metricIconWrap: {
     width: 36,
     height: 36,
-    borderRadius: 8,
+    borderRadius: 10,
     backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
   metricLabel: {
     fontSize: 11,
     fontWeight: '600',
     color: COLORS.textSecondary,
-    marginBottom: 2,
+    letterSpacing: 0.2,
+    marginBottom: 4,
   },
   metricValue: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  metricTrend: {
-    fontSize: 10,
+    fontFamily: FONTS.display,
+    fontSize: 22,
     fontWeight: '700',
-    color: COLORS.success,
-    marginTop: 4,
+    color: COLORS.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   metricSub: {
-    fontSize: 10,
+    fontSize: 11,
     color: COLORS.textLight,
     marginTop: 4,
   },
   sectionCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 16,
+    borderRadius: 18,
+    padding: 18,
     marginBottom: 16,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
@@ -343,9 +830,11 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   sectionTitle: {
-    fontSize: 15,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 17,
+    fontWeight: '700',
     color: COLORS.textPrimary,
+    letterSpacing: -0.2,
   },
   sectionSubtitle: {
     fontSize: 12,
@@ -355,10 +844,12 @@ const styles = StyleSheet.create({
   peakPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.primaryLight,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 6,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: 10,
     gap: 4,
   },
   peakPillText: {
@@ -372,7 +863,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     height: 140,
     paddingTop: 10,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
   },
   barColumn: {
     alignItems: 'center',
@@ -388,16 +879,17 @@ const styles = StyleSheet.create({
     width: 22,
     height: 90,
     backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 6,
+    borderRadius: 8,
     overflow: 'hidden',
     justifyContent: 'flex-end',
   },
   barFill: {
     width: '100%',
-    borderRadius: 6,
+    borderRadius: 8,
   },
   barHour: {
     fontSize: 10,
+    fontWeight: '500',
     color: COLORS.textSecondary,
     marginTop: 6,
   },
@@ -416,7 +908,7 @@ const styles = StyleSheet.create({
   legendRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: 14,
   },
   legendItem: {
     flexDirection: 'row',
@@ -429,7 +921,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   legendText: {
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.textSecondary,
     fontWeight: '600',
   },
@@ -444,21 +936,23 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.borderLight,
   },
   rankBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: COLORS.surfaceAlt,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   rankText: {
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
     color: COLORS.primaryDark,
   },
   cakeName: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: COLORS.textPrimary,
   },
   cakeCategory: {
@@ -479,12 +973,120 @@ const styles = StyleSheet.create({
   },
   cakeRevenue: {
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     color: COLORS.primaryDark,
+    fontVariant: ['tabular-nums'],
   },
   cakeShare: {
     fontSize: 10,
     color: COLORS.textLight,
     marginTop: 2,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(24, 17, 38, 0.52)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '82%',
+    paddingBottom: Platform.OS === 'ios' ? 24 : 12,
+    ...SHADOWS.lg,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  modalTitle: {
+    fontFamily: FONTS.display,
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekHeader: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  weekDayText: {
+    width: `${100 / 7}%`,
+    textAlign: 'center',
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  calendarContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 18,
+  },
+  monthBlock: {
+    marginBottom: 6,
+  },
+  monthLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    marginBottom: 8,
+    paddingHorizontal: 4,
+  },
+  daysGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  dayCellWrap: {
+    width: `${100 / 7}%`,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayBtnToday: {
+    borderWidth: 2,
+    borderColor: COLORS.primary,
+  },
+  dayBtnSelected: {
+    backgroundColor: COLORS.primary,
+  },
+  dayText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  dayTextDisabled: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#BEAECF',
+  },
+  dayTextToday: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+  },
+  dayTextSelected: {
+    color: COLORS.textWhite,
+    fontWeight: '700',
   },
 });

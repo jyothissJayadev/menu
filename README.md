@@ -1,2 +1,214 @@
 "# menu" 
 hi
+
+## FastAPI backend
+
+From the repository root, run:
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m app.main
+```
+
+The Python code lives in `backend/app/`:
+
+| Directory | Responsibility |
+| --- | --- |
+| `routes/` | API paths, HTTP methods, and route-level authorization |
+| `controllers/` | Request handling and JSON responses |
+| `models/` | MongoDB setup, indexes, and data helpers |
+| `middleware/` | Authentication, body parsing and limits, and HTTP error handling |
+| `services/` | JWT handling and image storage providers |
+
+The service loads `backend/.env` and then the repository `.env`, with exported
+variables taking precedence. Point `MONGO_URI` at Lavino's database, and set
+`JWT_SECRET` to a random value of at least 32 bytes. The API listens on `PORT`
+(default 4000) and uses the existing R2 and Cloudinary settings. Local-file uploads use relative `/uploads/` URLs by default. Route `/uploads`
+to FastAPI in the web reverse proxy, or set `UPLOAD_PUBLIC_BASE_URL` to a
+reachable media origin.
+
+### Staff sign-in
+
+From `backend/`, provision Lavino's shared staff account in the same database
+that the API uses:
+
+```bash
+.venv/bin/python -m app.provision_staff --phone 9876543210
+```
+
+Replace the sample with the shared account's phone number. The script prompts
+for its password and stores the hash. A four-digit PIN is accepted. Run it once to replace the old Owner and
+Staff accounts, or rerun it whenever you need to rotate the shared credentials.
+Provisioning invalidates previous sessions. The Expo app stores a refresh token
+in SecureStore and renews access automatically for up to 90 days from sign-in.
+Sign-out clears the saved session and revokes it on the server when reachable.
+
+### Client endpoints
+
+The web menu browses `GET /api/menu`, places orders at `POST /api/orders`, and
+tracks them at `GET /api/orders/{orderId}`. The staff app signs in at
+`POST /api/auth/login` and uses a bearer token to list orders, update order
+status, change the menu, and upload images. The staff app saves Open/Paused
+state in MongoDB. Pausing blocks customer checkout while the staff app can
+still enter orders manually. Deploy both updated clients with
+the backend because the old company-scoped URLs have been removed.
+
+Existing menu and order records from a single Lavino database can be reused.
+The API rejects a database containing records for multiple legacy tenants.
+For shared databases, copy only Lavino's catalogue, addons, and orders to a
+dedicated database before starting the service. The app leaves the legacy
+MongoDB collections and data in place.
+
+### Local demo
+
+From `backend/`, seed an empty, separate database:
+
+```bash
+.venv/bin/python -m app.seed --database menu-demo
+```
+
+Point `MONGO_URI` at that database and run the staff provisioning command
+against it to test the staff app. Check the API with
+`curl -f http://localhost:4000/api/health`.
+
+### Cake image embeddings
+
+Both enrollment endpoints require the staff bearer token from
+`POST /api/auth/login`.
+
+In the staff app, open **Cake Menu → Cake recognition** to create a
+profile or reopen an existing one. Use **Choose photos** to select multiple
+references, review the previews, and upload them to the selected cake.
+The app uses
+`GET /api/admin/cakes` to load profiles and reference photo counts.
+
+1. In Thunder Client, send `POST http://localhost:4000/api/admin/cakes`
+   with **Body → JSON**. A price of ₹1,200 per kg is 120,000 paise.
+
+   ```json
+   {
+     "name": "Chocolate Truffle",
+     "description": "Chocolate sponge with dark ganache",
+     "price_per_kg_paise": 120000
+   }
+   ```
+
+   Copy the `id` from the HTTP 201 response.
+
+2. Send `POST http://localhost:4000/api/admin/cakes/{id}/images` with that
+   ID in the URL. Use **Body → Form** with an `image` file, or
+   **Body → JSON** with a raw Base64-encoded JPEG.
+
+   ```json
+   {
+     "imageBase64": "PASTE_BASE64_ENCODED_JPEG_HERE"
+   }
+   ```
+
+   Each upload adds one reference to the cake, up to 10. HTTP 201 returns
+   `cake_id`, `image_id`, `object_key`, and `embedding_dim`. Repeating an
+   upload with identical file bytes returns the existing reference with
+   HTTP 200. The original lives in R2 and MongoDB stores the embedding
+   inside the cake document.
+
+#### Standalone embedding test
+
+Stage 1 exposes `POST /api/embeddings/image`. Send one JPEG, PNG, or WebP
+as multipart field `image` with a staff access token from
+`POST /api/auth/login`. The image must be at most 5 MiB and 16 million
+pixels, with both sides at least 160 pixels.
+
+The backend reads `VOYAGE_API_KEY` (or `VOYAGE_API`) and the existing
+`R2_*` credentials. It sends a JPEG with a longest edge of at most 336
+pixels to Voyage as a `document`, then saves the original under
+`cake-identifier/stage-1/` in R2. For private originals, configure
+`R2_REFERENCE_BUCKET_NAME` with a private bucket accessible to the same
+credentials. Otherwise the endpoint uses `R2_BUCKET_NAME` and inherits
+that bucket's access settings.
+
+```bash
+curl --fail-with-body -sS http://localhost:4000/api/embeddings/image \
+  -H "Authorization: Bearer ${STAFF_ACCESS_TOKEN}" \
+  -F 'image=@cake.jpg;type=image/jpeg' \
+  | jq 'del(.embedding)'
+```
+
+HTTP 201 returns the R2 object key, a normalized 1,024-value embedding,
+and the model, input role, and preprocessing metadata. The standalone
+test returns the vector to the caller.
+
+### Staff photo segmentation and reference replacement
+
+Install the optional backend dependencies with
+`pip install -r backend/requirements-segmentation.txt`. Set
+`CAKE_SEGMENTATION_WEIGHTS` to the absolute path to local
+`yolo11n-seg.pt` weights and restart the backend. The staff app uploads the
+photo to the backend for segmentation. Only the crop selected for search or
+enrollment goes to Voyage.
+
+In **Cake recognition**, choose **Find a cake from a photo** for a search, or open a cake
+profile and use **Add a masked reference** or **Replace photo**. Choose a
+photo, tap **Find cake outlines**, then tap a numbered cake on the photo to
+review its mask. **Manual crop** is also available. A replacement keeps the
+same reference slot and becomes active after the new image and embedding
+are saved. Repeat **Replace photo** for each reference you want to reupload.
+
+### Single-photo cake search
+
+Send one photo to `POST /api/identify` with a staff bearer token.
+In Thunder Client use **Body → Form** with an `image` file (JPEG, PNG,
+or WebP), or **Body → JSON** with a raw Base64-encoded JPEG in
+`imageBase64`. The same photo limits apply as for enrollment.
+
+```bash
+curl --fail-with-body -sS http://localhost:4000/api/identify \
+  -H "Authorization: Bearer ${STAFF_ACCESS_TOKEN}" \
+  -F 'image=@search-photo.jpg'
+```
+
+A successful search returns HTTP 200 with `status` (`matched` or
+`not_found`), `cake`, `similarity`, `frames_processed`, and up to three
+distinct `candidates`. The matched cake includes its ID, name, description,
+and price per kg in paise. An empty catalogue returns zero processed
+frames and skips the Voyage request. Upload validation failures return
+HTTP 400, 413, or 415. Provider or catalogue failures return HTTP 503.
+
+Search loads compatible active cake references from MongoDB on each
+request so newly enrolled photos can be searched immediately. It generates
+a Voyage `query` embedding, computes cosine similarity with NumPy, and
+scores each cake using its best reference photo. With multiple cakes,
+the leading score must be at least 0.60 and ahead of the runner-up by
+at least 0.05. With one searchable cake, the minimum is 0.75. These are
+development thresholds and require calibration with real cakes and
+unknown photos. A cosine similarity score is not a probability.
+
+Query photos and query vectors are not persisted. Search is currently
+available for staff validation through the API or in MenuApp under
+**Cake Menu → Cake recognition → Find a cake from a photo**. Staff can
+adjust and preview the crop on the device, then submit one image for
+search.
+
+On the customer web menu, open the top-bar scanner and choose a photo.
+**Find cake outlines** marks detected cakes on the photo and shows the
+selected cake on a gray background. Tap a numbered marker to change the
+selection, then choose **Search with this mask** or **Search original**.
+Direct photo search also works without running segmentation.
+
+The web app sends one multipart `image` to `POST /api/menu/identify/segment`
+for outlines and mask previews, or `POST /api/menu/identify` for a match.
+Segmentation uses the same optional backend model configuration as the
+staff app. Both public endpoints share a limit of 60 requests per minute
+and four concurrent requests per backend process, returning HTTP 429
+when busy.
+
+Choose **Live camera** to scan from a continuous camera preview. The
+browser samples the preview locally and uploads a JPEG after the view
+settles or changes substantially. Outlines appear over the live video.
+The selected cake's masked JPEG is the input to recognition. Switching
+back to **Upload photo** or closing the scanner stops the camera. Camera
+access requires HTTPS or localhost and the browser's camera permission.
+
+Run the search tests from `backend/` with
+`.venv/bin/python -m unittest discover -s tests -v`.

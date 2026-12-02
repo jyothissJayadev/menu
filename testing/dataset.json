@@ -1,0 +1,351 @@
+{
+  "source": "https://amintiri.in/products.json?limit=250",
+  "cake_count": 10,
+  "total_images": 26,
+  "cakes": [
+    {
+      "id": 1,
+      "name": "French Chocolate Truffle Cake (Eggless)",
+      "handle": "the-french-truffle-cake-eggless",
+      "description": "A composition of moist cocoa sponge layered with premium French chocolate truffle ganache, made with Valrhona chocolate. Silky, intense, and perfectly balanced in sweetness, with an elegant finish for refined palates.",
+      "price_per_kg_paise": 296000,
+      "product_url": "https://amintiri.in/products/the-french-truffle-cake-eggless",
+      "image_count": 2,
+      "images": [
+        {
+          "image_file": "01_french_chocolate_truffle_cake_01.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/ResizedS2.32.04PMcopy.jpg?v=1767158351",
+          "width": 1886,
+          "height": 1890,
+          "pixels": 3564540,
+          "size_bytes": 220076,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "image_file": "01_french_chocolate_truffle_cake_02.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Resize.jpg?v=1767157434",
+          "width": 1886,
+          "height": 1890,
+          "pixels": 3564540,
+          "size_bytes": 190993,
+          "mime_type": "image/jpeg"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Blueberry Cheesecake (Eggless)",
+      "handle": "blueberry-cheesecake-eggless",
+      "description": "Fresh blueberry compote and cream cheese mousse layered on top of a buttery biscuit base.",
+      "price_per_kg_paise": 246000,
+      "product_url": "https://amintiri.in/products/blueberry-cheesecake-eggless",
+      "image_count": 3,
+      "images": [
+        {
+          "image_file": "02_blueberry_cheesecake_01.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2024-12-05at6.20.03PM.png?v=1733403037",
+          "width": 1878,
+          "height": 1892,
+          "pixels": 3553176,
+          "size_bytes": 4389236,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "02_blueberry_cheesecake_02.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2024-12-05at6.20.22PM.png?v=1733403039",
+          "width": 1882,
+          "height": 1892,
+          "pixels": 3560744,
+          "size_bytes": 4306417,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "02_blueberry_cheesecake_03.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/FullSizeRender_e7df6ac2-372d-476e-a9ff-f0c117e7f3a1.jpg?v=1694615366",
+          "width": 1179,
+          "height": 1177,
+          "pixels": 1387683,
+          "size_bytes": 208878,
+          "mime_type": "image/jpeg"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Burnt Basque Cheesecake",
+      "handle": "burnt-basque-cheese-cake",
+      "description": "A delicious crustless baked cheesecake with Caramelised top and super creamy centre.",
+      "price_per_kg_paise": 258000,
+      "product_url": "https://amintiri.in/products/burnt-basque-cheese-cake",
+      "image_count": 2,
+      "images": [
+        {
+          "image_file": "03_burnt_basque_cheesecake_01.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-08-28at3.56.57PM.png?v=1787912872",
+          "width": 1892,
+          "height": 1892,
+          "pixels": 3579664,
+          "size_bytes": 3898740,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "03_burnt_basque_cheesecake_02.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-08-28at3.57.14PM.png?v=1787912877",
+          "width": 1886,
+          "height": 1890,
+          "pixels": 3564540,
+          "size_bytes": 3739402,
+          "mime_type": "image/png"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Lychee and Rose Entremet",
+      "handle": "lychee-and-rose-entremet",
+      "description": "A fusion of floral rose mousse and fresh lychee compote, layered over moist vanilla chiffon sponge and a light, crunchy base. Finished with a glossy pink glaze, this elegant dessert delivers a refreshing, subtly sweet, and luxurious flavor experience.",
+      "price_per_kg_paise": 296000,
+      "product_url": "https://amintiri.in/products/lychee-and-rose-entremet",
+      "image_count": 2,
+      "images": [
+        {
+          "image_file": "04_lychee_and_rose_entremet_01.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Firefly_GeminiFlash_Increasetheclarityoftheimage468931.png?v=1772707559",
+          "width": 2048,
+          "height": 2048,
+          "pixels": 4194304,
+          "size_bytes": 363067,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "image_file": "04_lychee_and_rose_entremet_02.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/edRoseandlycheecakecutslicecopy.jpg?v=1772707559",
+          "width": 896,
+          "height": 896,
+          "pixels": 802816,
+          "size_bytes": 99914,
+          "mime_type": "image/jpeg"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Almond and Cherry Entremet",
+      "handle": "almond-and-cherry-entremet",
+      "description": "A refined French entremet composed of moist almond joconde, a crunchy almond praline croustillant, and a vibrant cherry fruit compote, all encased in a toasted almond mousse.",
+      "price_per_kg_paise": 294000,
+      "product_url": "https://amintiri.in/products/almond-and-cherry-entremet",
+      "image_count": 2,
+      "images": [
+        {
+          "image_file": "05_almond_and_cherry_entremet_01.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-02-09at12.53.21AM_5f552a40-805f-4d7f-9514-981ff1f70c76.png?v=1770968289",
+          "width": 1868,
+          "height": 1880,
+          "pixels": 3511840,
+          "size_bytes": 4507163,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "05_almond_and_cherry_entremet_02.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-02-09at12.53.57AM_d84aa593-ac58-4ed9-b12f-d9e9d86284b6.png?v=1770968356",
+          "width": 1870,
+          "height": 1886,
+          "pixels": 3526820,
+          "size_bytes": 4888661,
+          "mime_type": "image/png"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Saffron Rasmalai Cake (Eggless)",
+      "handle": "saffron-rasmalai-cake-eggless",
+      "description": "Vanilla sponge soaked in Sffron milk, layered with Rasmalai, finish with saffron cream, pistachio and rose petals. Allergen : Contains Dairy and Nuts",
+      "price_per_kg_paise": 258000,
+      "product_url": "https://amintiri.in/products/saffron-rasmalai-cake-eggless",
+      "image_count": 2,
+      "images": [
+        {
+          "image_file": "06_saffron_rasmalai_cake_01.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-08-31at1.47.58PM.png?v=1788164299",
+          "width": 1886,
+          "height": 1888,
+          "pixels": 3560768,
+          "size_bytes": 4473122,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "06_saffron_rasmalai_cake_02.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-08-31at1.47.17PM.png?v=1788164293",
+          "width": 1886,
+          "height": 1888,
+          "pixels": 3560768,
+          "size_bytes": 4554820,
+          "mime_type": "image/png"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Tres Leches Dapper (Eggless)",
+      "handle": "tres-leches-dapper-cake-eggless",
+      "description": "Vanilla butter cake generously soaked with heaps of Tres Leches (Spanish for three kinds of milk) layered and topped with cr\u00e8me chantilly. Contains frozen dark cherries from Switzerland. This product is eggless!",
+      "price_per_kg_paise": 258000,
+      "product_url": "https://amintiri.in/products/tres-leches-dapper-cake-eggless",
+      "image_count": 3,
+      "images": [
+        {
+          "image_file": "07_tres_leches_dapper_cake_01.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-03-04at3.04.37PM_a192da4e-9751-4ceb-ad4a-ffb6c158dc83.png?v=1772617389",
+          "width": 1884,
+          "height": 1892,
+          "pixels": 3564528,
+          "size_bytes": 4538767,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "07_tres_leches_dapper_cake_02.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-03-04at3.03.10PM_1c489151-5987-4994-8685-c3fe2a1a69b0.png?v=1772617389",
+          "width": 1884,
+          "height": 1888,
+          "pixels": 3556992,
+          "size_bytes": 4781426,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "07_tres_leches_dapper_cake_03.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/products/Amintiri02466.jpg?v=1772617389",
+          "width": 3428,
+          "height": 3428,
+          "pixels": 11751184,
+          "size_bytes": 625824,
+          "mime_type": "image/jpeg"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Pineapple, Lychee and Cherry Cake (Eggless)",
+      "handle": "pineapple-lychee-and-cherry-cake-eggless",
+      "description": "Eggless Light and airy chiffon cake layered with whipped cream and a mix of tropical and temperate fresh fruits.",
+      "price_per_kg_paise": 258000,
+      "product_url": "https://amintiri.in/products/pineapple-lychee-and-cherry-cake-eggless",
+      "image_count": 4,
+      "images": [
+        {
+          "image_file": "08_pineapple_lychee_cherry_cake_01.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-09-03at9.37.48AM.png?v=1788408489",
+          "width": 1886,
+          "height": 1888,
+          "pixels": 3560768,
+          "size_bytes": 4323033,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "08_pineapple_lychee_cherry_cake_02.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-09-03at9.37.31AM.png?v=1788408495",
+          "width": 1886,
+          "height": 1888,
+          "pixels": 3560768,
+          "size_bytes": 4096762,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "08_pineapple_lychee_cherry_cake_03.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Pineapple_lychee_cherry_81718007-d198-4747-8211-17188964d45e.png?v=1772627362",
+          "width": 1078,
+          "height": 1078,
+          "pixels": 1162084,
+          "size_bytes": 1357838,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "08_pineapple_lychee_cherry_cake_04.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/products/Fruit_Cake_80414390-43a5-4a13-8fe9-d71b43c700d2.jpg?v=1772627339",
+          "width": 1024,
+          "height": 1024,
+          "pixels": 1048576,
+          "size_bytes": 97960,
+          "mime_type": "image/jpeg"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Chocolate Pistachio Kunafa Cake",
+      "handle": "chocolate-pistachio-and-kunafa-cake",
+      "description": "A luxurious creation featuring delicate sponge layers filled with silky pistachio ganache and crispy roasted kunafa, all enrobed in a glossy chocolate glaze. This cake offers a beautiful balance of nutty, creamy, and crunchy textures in every bite.",
+      "price_per_kg_paise": 294000,
+      "product_url": "https://amintiri.in/products/chocolate-pistachio-and-kunafa-cake",
+      "image_count": 2,
+      "images": [
+        {
+          "image_file": "09_chocolate_pistachio_kunafa_cake_01.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/kunafafull.jpg?v=1778671824",
+          "width": 1000,
+          "height": 1000,
+          "pixels": 1000000,
+          "size_bytes": 108173,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "image_file": "09_chocolate_pistachio_kunafa_cake_02.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/kunafaslice.jpg?v=1778671825",
+          "width": 1000,
+          "height": 1000,
+          "pixels": 1000000,
+          "size_bytes": 157320,
+          "mime_type": "image/jpeg"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Tiramisu Cake",
+      "handle": "tiramisu-cake",
+      "description": "Almond dacquoise sponge soaked in kahlua, layered with mascarpone mousse, white chocolate crunchy crumble and dusted with cocoa powder. Garnished with our in house macaron shells! This product contains Alcohol.",
+      "price_per_kg_paise": 258000,
+      "product_url": "https://amintiri.in/products/tiramisu-cake",
+      "image_count": 4,
+      "images": [
+        {
+          "image_file": "10_tiramisu_cake_01.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-03-04at2.50.10PM.png?v=1772616115",
+          "width": 1884,
+          "height": 1888,
+          "pixels": 3556992,
+          "size_bytes": 3933021,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "10_tiramisu_cake_02.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-03-04at2.48.45PM.png?v=1772616115",
+          "width": 1890,
+          "height": 1890,
+          "pixels": 3572100,
+          "size_bytes": 4580317,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "10_tiramisu_cake_03.png",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/Screenshot2026-03-04at2.48.30PM_072c77fc-f136-49a5-8258-b489da4683c7.png?v=1772616115",
+          "width": 1886,
+          "height": 1890,
+          "pixels": 3564540,
+          "size_bytes": 4471033,
+          "mime_type": "image/png"
+        },
+        {
+          "image_file": "10_tiramisu_cake_04.jpg",
+          "image_url": "https://cdn.shopify.com/s/files/1/0065/0045/0351/files/image_557d85cc-2df2-481a-b87c-5f54b2bdba7e.jpg?v=1772616115",
+          "width": 946,
+          "height": 1024,
+          "pixels": 968704,
+          "size_bytes": 122355,
+          "mime_type": "image/jpeg"
+        }
+      ]
+    }
+  ]
+}

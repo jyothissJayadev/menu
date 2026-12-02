@@ -10,6 +10,17 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - name: Check secrets
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          [ -n "$EC2_HOST" ] && echo "EC2_HOST is set" || { echo "EC2_HOST is EMPTY"; exit 1; }
+          [ -n "$EC2_SSH_KEY" ] && echo "EC2_SSH_KEY is set" || { echo "EC2_SSH_KEY is EMPTY"; exit 1; }
+          printf '%s\n' "$EC2_SSH_KEY" | grep -q "BEGIN OPENSSH PRIVATE KEY" \
+            && echo "Key header found" \
+            || { echo "EC2_SSH_KEY does not look like a private key"; exit 1; }
+
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -19,9 +30,15 @@ jobs:
           script: |
             set -e
             cd /home/ec2-user/sales_tracker/menu
-            git fetch origin main
-            git reset --hard origin/main
+            git pull --ff-only origin main
             cd backend
-            npm ci --omit=dev
-            pm2 restart sales-tracker-api --update-env
+            python3 -m venv .venv
+            .venv/bin/python -m pip install -r requirements.txt
+            .venv/bin/python -c 'from app.main import app'
+            health_url=$(.venv/bin/python -c 'import os; import app.config; from app.services.security import secret; secret(); print("http://127.0.0.1:" + os.getenv("PORT", "4000") + "/api/health")')
+            if pm2 pid sales-tracker-api | grep -Eq '^[1-9][0-9]*$'; then
+              pm2 stop sales-tracker-api
+            fi
+            pm2 startOrRestart ecosystem.config.json --update-env
+            curl --fail --silent --show-error --max-time 5 --retry 8 --retry-all-errors --retry-delay 2 "$health_url"
             pm2 save

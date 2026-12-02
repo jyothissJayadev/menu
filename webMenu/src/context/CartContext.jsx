@@ -1,18 +1,27 @@
 // webMenu/src/context/CartContext.jsx
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
-import { fetchCompany, fetchMenu } from "../api";
+import { API_BASE_URL, fetchMenu } from "../api";
 
 const CartContext = createContext();
 
 const CART_STORAGE_KEY = "lavino_cart";
 const CUSTOMER_STORAGE_KEY = "lavino_customer";
 
+function menuImage(value) {
+  const image = typeof value === "string" ? value.trim() : "";
+  if (/^(file|content|blob|data|ph|assets-library):/i.test(image)) return "";
+  if (image.startsWith("/uploads/") && /^https?:\/\//i.test(API_BASE_URL)) {
+    return new URL(image, API_BASE_URL).href;
+  }
+  return image;
+}
+
 export const CartProvider = ({ children }) => {
   // Load persisted cart from localStorage
   const [cart, setCart] = useState(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
+      return saved ? JSON.parse(saved).map((item) => ({ ...item, image: menuImage(item.image) })) : [];
     } catch {
       return [];
     }
@@ -30,7 +39,6 @@ export const CartProvider = ({ children }) => {
     }
   });
 
-  const [company, setCompany] = useState(null);
   const [categories, setCategories] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -53,39 +61,39 @@ export const CartProvider = ({ children }) => {
     }
   }, [customerDetails]);
 
-  // Fetch company & menu from backend API (MongoDB)
+  // Fetch the Lavino menu from the backend
   const loadData = useCallback(async () => {
     try {
-      const comp = await fetchCompany();
-      if (comp) {
-        setCompany(comp);
-        const menuData = await fetchMenu(comp._id);
-        if (menuData) {
-          if (Array.isArray(menuData.categories)) {
-            setCategories(
-              menuData.categories.map((c) => ({
-                id: c._id,
-                name: c.name,
-                position: c.position || 0,
-              }))
-            );
-          }
-          if (Array.isArray(menuData.allItems)) {
-            setMenuItems(
-              menuData.allItems.map((i) => ({
+      const menuData = await fetchMenu();
+      if (menuData) {
+        if (Array.isArray(menuData.categories)) {
+          setCategories(
+            menuData.categories.map((c) => ({
+              id: c._id,
+              name: c.name,
+              position: c.position || 0,
+            }))
+          );
+        }
+        if (Array.isArray(menuData.allItems)) {
+          setMenuItems(
+            menuData.allItems.map((i) => {
+              const variants = Array.isArray(i.variants) ? i.variants : [];
+              const hasOffer = variants.length === 0 && Boolean(i.offer) && Boolean(i.offerPrice);
+              return {
                 id: i._id,
                 categoryId: String(i.categoryId),
                 name: i.name,
                 description: i.description,
-                price: i.offer && i.offerPrice ? i.offerPrice : i.price,
-                originalPrice: i.offer && i.offerPrice ? i.price : null,
-                image: i.image,
+                price: hasOffer ? i.offerPrice : i.price,
+                originalPrice: hasOffer ? i.price : null,
+                image: menuImage(i.image),
                 available: i.available !== undefined ? i.available : true,
-                isBestseller: i.offer || false,
-                variants: Array.isArray(i.variants) ? i.variants : [],
-              }))
-            );
-          }
+                isBestseller: hasOffer,
+                variants,
+              };
+            })
+          );
         }
       }
     } catch (err) {
@@ -197,9 +205,20 @@ export const CartProvider = ({ children }) => {
 
   const clearCart = () => {
     setCart([]);
+    setCustomerDetails((prev) => {
+      const next = { ...prev, notes: "" };
+      try {
+        localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(next));
+      } catch (err) {
+        console.warn("Error updating customer details in localStorage:", err);
+      }
+      return next;
+    });
     try {
       localStorage.removeItem(CART_STORAGE_KEY);
-    } catch {}
+    } catch (err) {
+      console.warn("Error clearing cart from localStorage:", err);
+    }
   };
 
   const cartTotal = cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
@@ -208,7 +227,6 @@ export const CartProvider = ({ children }) => {
   return (
     <CartContext.Provider
       value={{
-        company,
         categories,
         menuItems,
         loading,

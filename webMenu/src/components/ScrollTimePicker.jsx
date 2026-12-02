@@ -74,7 +74,7 @@ const WheelColumn = ({ items, value, onChange, label, width = "w-16" }) => {
         type="button"
         onClick={() => handleStep(-1)}
         disabled={selectedIndex === 0}
-        className="w-8 h-6 flex items-center justify-center text-gray-400 hover:text-amber-800 disabled:opacity-20 transition-colors"
+        className="w-8 h-6 flex items-center justify-center text-muted hover:text-primary-dark disabled:opacity-20 transition-colors"
         title={`Previous ${label}`}
       >
         <ChevronUp className="w-4 h-4" />
@@ -102,8 +102,8 @@ const WheelColumn = ({ items, value, onChange, label, width = "w-16" }) => {
               style={{ height: `${ITEM_HEIGHT}px` }}
               className={`flex items-center justify-center snap-center cursor-pointer font-bold transition-all ${
                 isSelected
-                  ? "text-amber-950 font-black text-xl scale-110"
-                  : "text-gray-400 text-sm hover:text-gray-600"
+                  ? "text-primary-deep font-black text-xl scale-110"
+                  : "text-muted text-sm hover:text-secondary"
               }`}
             >
               {item}
@@ -117,7 +117,7 @@ const WheelColumn = ({ items, value, onChange, label, width = "w-16" }) => {
         type="button"
         onClick={() => handleStep(1)}
         disabled={selectedIndex === items.length - 1}
-        className="w-8 h-6 flex items-center justify-center text-gray-400 hover:text-amber-800 disabled:opacity-20 transition-colors"
+        className="w-8 h-6 flex items-center justify-center text-muted hover:text-primary-dark disabled:opacity-20 transition-colors"
         title={`Next ${label}`}
       >
         <ChevronDown className="w-4 h-4" />
@@ -151,30 +151,30 @@ export const ScrollTimePicker = ({ value, onChange }) => {
   };
 
   return (
-    <div className="bg-amber-50/40 rounded-2xl border border-amber-200/70 p-3.5 select-none">
+    <div className="bg-primary-soft rounded-2xl border border-primary-border p-3.5 select-none">
       {/* 3D Drum Wheel Area */}
       <div className="relative flex items-center justify-center gap-2 sm:gap-4 py-1">
-        {/* Center Golden Selection Strip */}
+        {/* Center Royal Purple Selection Strip */}
         <div
           style={{ height: `${ITEM_HEIGHT}px`, top: `calc(${PADDING}px + 24px)` }}
-          className="absolute inset-x-2 bg-amber-500/15 border-y-2 border-amber-500/60 rounded-xl pointer-events-none shadow-xs"
+          className="absolute inset-x-2 bg-accent/15 border-y-2 border-accent/60 rounded-xl pointer-events-none shadow-xs"
         />
 
         {/* Top Fade Gradient Mask */}
         <div
           style={{ top: "24px", height: `${PADDING}px` }}
-          className="absolute inset-x-0 bg-gradient-to-b from-amber-50/90 via-amber-50/60 to-transparent pointer-events-none z-10"
+          className="absolute inset-x-0 bg-gradient-to-b from-primary-soft via-primary-soft/75 to-transparent pointer-events-none z-10"
         />
 
         {/* Bottom Fade Gradient Mask */}
         <div
           style={{ bottom: "24px", height: `${PADDING}px` }}
-          className="absolute inset-x-0 bg-gradient-to-t from-amber-50/90 via-amber-50/60 to-transparent pointer-events-none z-10"
+          className="absolute inset-x-0 bg-gradient-to-t from-primary-soft via-primary-soft/75 to-transparent pointer-events-none z-10"
         />
 
         {/* Hour Column */}
         <div className="flex flex-col items-center">
-          <span className="text-[10px] font-bold uppercase text-gray-400 tracking-wider mb-0.5">
+          <span className="text-[10px] font-bold uppercase text-muted tracking-wider mb-0.5">
             Hour
           </span>
           <WheelColumn
@@ -188,14 +188,14 @@ export const ScrollTimePicker = ({ value, onChange }) => {
 
         {/* Colon Separator */}
         <div className="flex flex-col items-center justify-center pt-5">
-          <span className="text-2xl font-black text-amber-700 leading-none pb-1">
+          <span className="text-2xl font-black text-primary-hover leading-none pb-1">
             :
           </span>
         </div>
 
         {/* Minute Column */}
         <div className="flex flex-col items-center">
-          <span className="text-[10px] font-bold uppercase text-gray-400 tracking-wider mb-0.5">
+          <span className="text-[10px] font-bold uppercase text-muted tracking-wider mb-0.5">
             Minute
           </span>
           <WheelColumn
@@ -209,7 +209,7 @@ export const ScrollTimePicker = ({ value, onChange }) => {
 
         {/* Period Column */}
         <div className="flex flex-col items-center ml-1 sm:ml-2">
-          <span className="text-[10px] font-bold uppercase text-gray-400 tracking-wider mb-0.5">
+          <span className="text-[10px] font-bold uppercase text-muted tracking-wider mb-0.5">
             AM/PM
           </span>
           <WheelColumn

@@ -1,1 +1,103 @@
 @import "tailwindcss";
+
+/* Theme tokens matched to menuApp/src/theme/colors.js */
+@theme {
+  --color-primary: #3e0f8d;
+  --color-primary-dark: #28095d;
+  --color-primary-hover: #330c75;
+  --color-primary-deep: #1e0746;
+  --color-primary-light: #ece5f9;
+  --color-primary-soft: #f6f3fc;
+  --color-primary-border: #d9cbf4;
+  --color-primary-border-strong: #bea5ea;
+  --color-accent: #6d3cc4;
+
+  --color-canvas: #f8f6fc;
+  --color-surface: #ffffff;
+  --color-surface-alt: #f2eef9;
+  --color-divider: #e2daf0;
+  --color-divider-light: #efeaf7;
+
+  --color-foreground: #1a102b;
+  --color-secondary: #5d536e;
+  --color-muted: #9187a3;
+  --color-disabled: #beaecf;
+
+  --color-danger: #dc2626;
+  --color-danger-light: #fee2e2;
+  --color-success: #10b981;
+  --color-success-light: #d1fae5;
+  --color-info: #3b82f6;
+  --color-info-light: #dbeafe;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-foreground);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes zoomIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-in {
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-fill-mode: both;
+}
+
+.fade-in {
+  animation-name: fadeIn;
+}
+
+.slide-in-from-bottom-4,
+.slide-in-from-bottom-6 {
+  animation-name: slideUp;
+}
+
+@media (min-width: 640px) {
+  .sm\:zoom-in-95 {
+    animation-name: zoomIn;
+  }
+}

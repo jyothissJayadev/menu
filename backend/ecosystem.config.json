@@ -1,0 +1,10 @@
+{
+  "apps": [
+    {
+      "name": "menu-fastapi",
+      "script": ".venv/bin/python",
+      "args": "-m app.main",
+      "interpreter": "none"
+    }
+  ]
+}

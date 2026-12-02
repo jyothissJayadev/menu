@@ -12,6 +12,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check secrets
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          [ -n "$EC2_HOST" ] && echo "EC2_HOST is set" || { echo "EC2_HOST is EMPTY"; exit 1; }
+          [ -n "$EC2_SSH_KEY" ] && echo "EC2_SSH_KEY is set" || { echo "EC2_SSH_KEY is EMPTY"; exit 1; }
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -24,8 +32,7 @@ jobs:
           npm ci
           npm run build
         env:
-          VITE_API_URL: /api            # used if the app is Vite
-          REACT_APP_API_URL: /api       # used if the app is Create React App
+          VITE_API_URL: /api
 
       - name: Find build folder
         id: out
@@ -36,17 +43,25 @@ jobs:
           else echo "No dist/ or build/ folder found"; exit 1; fi
 
       - name: Set up SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/key
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/key
           chmod 600 ~/.ssh/key
-          ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts
+          ssh-keygen -y -f ~/.ssh/key > /dev/null
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
 
       - name: Publish build to server
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
         run: |
           rsync -az --delete -e "ssh -i ~/.ssh/key" \
             "${{ steps.out.outputs.dir }}/" \
-            ec2-user@${{ secrets.EC2_HOST }}:/var/www/webmenu/
+            "ec2-user@${EC2_HOST}:/var/www/webmenu/"
 
       - name: Smoke test
-        run: curl -fsS --max-time 15 "http://${{ secrets.EC2_HOST }}/" > /dev/null
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: curl -fsS --max-time 15 "http://${EC2_HOST}/" > /dev/null

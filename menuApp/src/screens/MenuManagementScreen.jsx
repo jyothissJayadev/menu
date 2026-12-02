@@ -17,16 +17,30 @@ import {
   RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { Header } from '../components/Header';
 import { ItemFormModal } from '../components/ItemFormModal';
+import { CakeRecognitionModal } from '../components/CakeRecognitionModal';
+import { resolveMediaUrl } from '../services/api';
 
 export const MenuManagementScreen = () => {
-  const { categories, items, deleteItem, toggleItemAvailability, reorderCategories, refreshData } = useApp();
+  const {
+    categories,
+    items,
+    deleteItem,
+    toggleItemAvailability,
+    reorderCategories,
+    refreshData,
+    isServerConnected,
+    serverError,
+    checkServerConnection,
+    isCheckingConnection,
+  } = useApp();
   const [selectedCat, setSelectedCat] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [recognitionTarget, setRecognitionTarget] = useState(null);
   const [editingItem, setEditingItem] = useState(null);
   const [isReorderModalOpen, setIsReorderModalOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -133,6 +147,20 @@ export const MenuManagementScreen = () => {
         title="Menu & Cake Catalog"
         subtitle="Manage categories, item order & web menu availability"
       />
+
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Cake recognition"
+        style={styles.recognitionButton}
+        onPress={() => setRecognitionTarget({})}
+      >
+        <Ionicons name="scan-outline" size={22} color={COLORS.primary} />
+        <View style={styles.recognitionCopy}>
+          <Text style={styles.recognitionTitle}>Cake recognition</Text>
+          <Text style={styles.recognitionSubtitle}>Create cake profiles and add reference photos</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={17} color={COLORS.primary} />
+      </TouchableOpacity>
 
       {/* Top Search & Action Bar */}
       <View style={styles.topBar}>
@@ -246,7 +274,7 @@ export const MenuManagementScreen = () => {
               <View style={styles.imageWrapper}>
                 {item.image ? (
                   <Image
-                    source={{ uri: item.image }}
+                    source={{ uri: resolveMediaUrl(item.image) }}
                     style={styles.thumbnail}
                     resizeMode="cover"
                   />
@@ -261,11 +289,13 @@ export const MenuManagementScreen = () => {
               <View style={styles.itemInfo}>
                 <View style={styles.titleRow}>
                   <Text style={styles.categoryBadge}>{getCategoryName(item.categoryId)}</Text>
-                  {item.offer && (
-                    <View style={styles.offerBadge}>
-                      <Text style={styles.offerBadgeText}>OFFER</Text>
-                    </View>
-                  )}
+                  {!(Array.isArray(item.variants) && item.variants.length > 0) &&
+                    item.offer &&
+                    item.offerPrice && (
+                      <View style={styles.offerBadge}>
+                        <Text style={styles.offerBadgeText}>OFFER</Text>
+                      </View>
+                    )}
                 </View>
 
                 <Text style={styles.itemName} numberOfLines={2}>
@@ -280,7 +310,9 @@ export const MenuManagementScreen = () => {
 
                 {/* Pricing */}
                 <View style={styles.pricingRow}>
-                  {item.offer && item.offerPrice ? (
+                  {!(Array.isArray(item.variants) && item.variants.length > 0) &&
+                  item.offer &&
+                  item.offerPrice ? (
                     <>
                       <Text style={styles.activePrice}>₹{item.offerPrice}</Text>
                       <Text style={styles.originalPrice}>₹{item.price}</Text>
@@ -308,6 +340,16 @@ export const MenuManagementScreen = () => {
                 )}
               </View>
             </View>
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`View masked photos for ${item.name}`}
+              style={styles.maskedPhotosButton}
+              onPress={() => setRecognitionTarget({ itemId: item._id })}
+            >
+              <Ionicons name="scan-outline" size={16} color={COLORS.primaryDark} />
+              <Text style={styles.editBtnText}>View masked photos</Text>
+            </TouchableOpacity>
 
             {/* Bottom Controls Bar */}
             <View style={styles.cardControls}>
@@ -368,13 +410,44 @@ export const MenuManagementScreen = () => {
           return <View style={styles.sectionSpacer} />;
         }}
         ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Ionicons name="restaurant-outline" size={48} color={COLORS.textLight} />
-            <Text style={styles.emptyTitle}>No Menu Items Found</Text>
-            <Text style={styles.emptySubtitle}>
-              Try changing categories or adding a new cake to the catalog.
-            </Text>
-          </View>
+          isServerConnected === false ? (
+            <View style={styles.emptyContainer}>
+              <View style={[styles.emptyIconBg, { backgroundColor: '#FEE2E2', marginBottom: 12, width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' }]}>
+                <Ionicons name="cloud-offline-outline" size={36} color="#DC2626" />
+              </View>
+              <Text style={styles.emptyTitle}>Server Not Connected</Text>
+              <Text style={styles.emptySubtitle}>
+                {serverError || 'Unable to connect to the backend server. Please verify the server is running.'}
+              </Text>
+              <TouchableOpacity
+                style={{
+                  backgroundColor: '#DC2626',
+                  paddingVertical: 10,
+                  paddingHorizontal: 20,
+                  borderRadius: 12,
+                  marginTop: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+                onPress={checkServerConnection}
+                disabled={isCheckingConnection}
+              >
+                <Ionicons name="refresh" size={16} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                  {isCheckingConnection ? 'Connecting...' : 'Retry Connection'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.emptyContainer}>
+              <Ionicons name="restaurant-outline" size={48} color={COLORS.textLight} />
+              <Text style={styles.emptyTitle}>No Menu Items Found</Text>
+              <Text style={styles.emptySubtitle}>
+                Try changing categories or adding a new cake to the catalog.
+              </Text>
+            </View>
+          )
         }
       />
 
@@ -387,6 +460,13 @@ export const MenuManagementScreen = () => {
           setEditingItem(null);
         }}
       />
+      {recognitionTarget && (
+        <CakeRecognitionModal
+          initialCakeId={recognitionTarget.itemId}
+          menuItems={items}
+          onClose={() => setRecognitionTarget(null)}
+        />
+      )}
 
       {/* Standalone Admin Category Reordering Modal */}
       <Modal
@@ -481,6 +561,27 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  recognitionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.surface,
+    ...SHADOWS.sm,
+  },
+  recognitionCopy: { flex: 1, gap: 2 },
+  recognitionTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: -0.1,
+  },
+  recognitionSubtitle: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '500' },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -512,7 +613,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: COLORS.primaryLight,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: COLORS.primaryBorder,
     paddingVertical: 9,
     paddingHorizontal: 10,
     borderRadius: 12,
@@ -576,9 +677,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#FEF9EE',
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: COLORS.primaryBorder,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -598,7 +699,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: COLORS.primaryBorder,
   },
   sectionPosText: {
     fontSize: 11,
@@ -606,9 +707,11 @@ const styles = StyleSheet.create({
     color: COLORS.primaryDark,
   },
   sectionHeaderTitle: {
-    fontSize: 14,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 16,
+    fontWeight: '700',
     color: COLORS.textPrimary,
+    letterSpacing: -0.2,
   },
   sectionCountPill: {
     backgroundColor: '#FFF',
@@ -630,7 +733,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FAFAF9',
+    backgroundColor: COLORS.surfaceAlt,
     borderRadius: 10,
     borderWidth: 1,
     borderStyle: 'dashed',
@@ -644,16 +747,16 @@ const styles = StyleSheet.create({
   },
   itemCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 12,
-    marginBottom: 12,
+    borderRadius: 18,
+    padding: 14,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     ...SHADOWS.sm,
   },
   itemCardDisabled: {
     opacity: 0.72,
-    backgroundColor: '#FDFBF9',
+    backgroundColor: COLORS.surfaceAlt,
   },
   cardMain: {
     flexDirection: 'row',
@@ -724,9 +827,11 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   activePrice: {
-    fontSize: 15,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 17,
+    fontWeight: '700',
     color: COLORS.primaryDark,
+    fontVariant: ['tabular-nums'],
   },
   originalPrice: {
     fontSize: 12,
@@ -737,7 +842,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: COLORS.primaryDark,
-    backgroundColor: '#FEF3C7',
+    backgroundColor: COLORS.primaryLight,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -751,9 +856,9 @@ const styles = StyleSheet.create({
   variantCatalogPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFDF9',
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: COLORS.primaryBorder,
     borderRadius: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
@@ -791,6 +896,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  maskedPhotosButton: {
+    flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
+    gap: 8, minHeight: 44, paddingHorizontal: 8,
   },
   editBtn: {
     flexDirection: 'row',
@@ -877,9 +986,9 @@ const styles = StyleSheet.create({
   modalReorderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFDF9',
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: COLORS.primaryBorder,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,

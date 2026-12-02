@@ -12,11 +12,11 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { StatusBadge } from './StatusBadge';
 import { useApp } from '../context/AppContext';
 
-export const OrderDetailModal = ({ order, visible, onClose }) => {
+export const OrderDetailModal = ({ order, visible, onClose, onEdit }) => {
   const { updateOrderStatus, revertOrderStatus, cancelOrder } = useApp();
 
   if (!order) return null;
@@ -34,9 +34,8 @@ export const OrderDetailModal = ({ order, visible, onClose }) => {
   };
 
   const handleCancel = () => {
-    const doCancel = () => {
-      cancelOrder(order._id, 'Cancelled via staff app');
-      onClose();
+    const doCancel = async () => {
+      if (await cancelOrder(order._id, 'Cancelled via staff app')) onClose();
     };
 
     if (Platform.OS === 'web') {
@@ -55,9 +54,12 @@ export const OrderDetailModal = ({ order, visible, onClose }) => {
     }
   };
 
-  const handleRevert = () => {
-    revertOrderStatus(order._id);
-    onClose();
+  const handleRevert = async () => {
+    if (await revertOrderStatus(order._id)) onClose();
+  };
+
+  const changeStatus = async (status) => {
+    if (await updateOrderStatus(order._id, status)) onClose();
   };
 
   const getRevertTarget = () => {
@@ -86,20 +88,31 @@ export const OrderDetailModal = ({ order, visible, onClose }) => {
         <View style={styles.sheetContainer}>
           {/* Header */}
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, marginRight: 8 }}>
               <View style={styles.orderIdentRow}>
-                <View style={styles.orderBadge}>
-                  <Text style={styles.orderBadgeText}>
-                    Order #{order.orderNumber || order.orderNo?.replace('ORD-', '') || '101'}
-                  </Text>
-                </View>
-                <Text style={styles.orderNumber}>{order.orderNo}</Text>
+                <Text style={styles.orderBadgeText}>
+                  Order #{order.orderNumber || order.orderNo?.replace('ORD-', '') || '101'}
+                </Text>
               </View>
               <Text style={styles.orderTime}>
-                Ordered at {formattedDate} • {new Date(order.startTime).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}
+                {formattedDate} • {new Date(order.startTime).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}
               </Text>
             </View>
             <View style={styles.headerRight}>
+              {onEdit && (
+                <TouchableOpacity
+                  style={styles.editBtn}
+                  onPress={() => {
+                    onClose();
+                    onEdit(order);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit order details"
+                >
+                  <Ionicons name="create-outline" size={14} color={COLORS.primaryDark} />
+                  <Text style={styles.editBtnText}>Edit</Text>
+                </TouchableOpacity>
+              )}
               <StatusBadge status={order.status} />
               <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
                 <Ionicons name="close" size={20} color={COLORS.textSecondary} />
@@ -182,20 +195,10 @@ export const OrderDetailModal = ({ order, visible, onClose }) => {
               </View>
             )}
 
-            {/* Bill Summary */}
+            {/* Total */}
             <View style={styles.billBox}>
-              <View style={styles.billRow}>
-                <Text style={styles.billLabel}>Subtotal</Text>
-                <Text style={styles.billValue}>₹{order.total}</Text>
-              </View>
-              <View style={styles.billRow}>
-                <Text style={styles.billLabel}>Taxes & Packaging</Text>
-                <Text style={styles.billValue}>Included</Text>
-              </View>
-              <View style={[styles.billRow, styles.totalRow]}>
-                <Text style={styles.totalLabel}>Total Payable</Text>
-                <Text style={styles.totalValue}>₹{order.total}</Text>
-              </View>
+              <Text style={styles.totalLabel}>Total</Text>
+              <Text style={styles.totalValue}>₹{order.total}</Text>
             </View>
           </ScrollView>
 
@@ -214,10 +217,7 @@ export const OrderDetailModal = ({ order, visible, onClose }) => {
 
                   <TouchableOpacity
                     style={[styles.actionBtn, styles.primaryActionBtn]}
-                    onPress={() => {
-                      updateOrderStatus(order._id, 'cooking');
-                      onClose();
-                    }}
+                    onPress={() => changeStatus('cooking')}
                   >
                     <Ionicons name="flame" size={16} color={COLORS.textWhite} />
                     <Text style={styles.primaryActionBtnText}>Accept & Start Cooking</Text>
@@ -228,10 +228,7 @@ export const OrderDetailModal = ({ order, visible, onClose }) => {
               {order.status === 'cooking' && (
                 <TouchableOpacity
                   style={[styles.actionBtn, styles.readyActionBtn]}
-                  onPress={() => {
-                    updateOrderStatus(order._id, 'completed');
-                    onClose();
-                  }}
+                  onPress={() => changeStatus('completed')}
                 >
                   <Ionicons name="checkmark-done" size={18} color={COLORS.textWhite} />
                   <Text style={styles.primaryActionBtnText}>Mark Ready / Baked</Text>
@@ -241,10 +238,7 @@ export const OrderDetailModal = ({ order, visible, onClose }) => {
               {order.status === 'completed' && (
                 <TouchableOpacity
                   style={[styles.actionBtn, styles.deliverActionBtn]}
-                  onPress={() => {
-                    updateOrderStatus(order._id, 'delivered');
-                    onClose();
-                  }}
+                  onPress={() => changeStatus('delivered')}
                 >
                   <Ionicons name="bag-check" size={18} color={COLORS.textWhite} />
                   <Text style={styles.primaryActionBtnText}>Complete Delivery</Text>
@@ -315,24 +309,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  orderBadge: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
   orderBadgeText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.textWhite,
-  },
-  orderNumber: {
-    fontSize: 15,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 20,
+    fontWeight: '700',
     color: COLORS.textPrimary,
+    letterSpacing: -0.3,
   },
   orderTime: {
     fontSize: 12,
+    fontWeight: '500',
     color: COLORS.textSecondary,
     marginTop: 3,
   },
@@ -340,6 +326,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  editBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   closeBtn: {
     width: 32,
@@ -406,9 +408,9 @@ const styles = StyleSheet.create({
     color: COLORS.textWhite,
   },
   notesContainer: {
-    backgroundColor: '#FEF8EE',
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: COLORS.primaryBorder,
     borderRadius: 12,
     padding: 12,
     marginBottom: 16,
@@ -470,9 +472,9 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   variantTag: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: COLORS.primaryLight,
     borderWidth: 1,
-    borderColor: '#FCD34D',
+    borderColor: COLORS.primaryBorderStrong,
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 4,
@@ -515,40 +517,29 @@ const styles = StyleSheet.create({
     color: COLORS.info,
   },
   billBox: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 12,
-    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     marginBottom: 16,
   },
-  billRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 4,
-  },
-  billLabel: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-  },
-  billValue: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  totalRow: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingTop: 8,
-    marginTop: 4,
-  },
   totalLabel: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    letterSpacing: 0.3,
   },
   totalValue: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 22,
+    fontWeight: '700',
     color: COLORS.primaryDark,
+    fontVariant: ['tabular-nums'],
   },
   footerContainer: {
     borderTopWidth: 1,

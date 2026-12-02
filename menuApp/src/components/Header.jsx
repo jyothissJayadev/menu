@@ -1,56 +1,45 @@
 // src/components/Header.jsx
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { PhoneNotch } from './PhoneNotch';
+import { ServerStatusBanner } from './ServerStatusBanner';
 
 export const Header = () => {
-  const { company, isShopOpen, setIsShopOpen } = useApp();
+  const { signOut } = useApp();
 
   return (
     <View style={styles.headerWrapper}>
-      {/* Phone Notch & Status Bar */}
       <PhoneNotch />
 
       <View style={styles.container}>
         <View style={styles.topRow}>
           <View style={styles.brandContainer}>
             <View style={styles.logoBadge}>
-              <Ionicons name="gift" size={20} color={COLORS.surface} />
+              <Ionicons name="gift-outline" size={18} color={COLORS.surface} />
             </View>
             <View>
-              <Text style={styles.brandName}>
-                {company ? company.name : 'Lavino Cake Studio'}
-              </Text>
-              <Text style={styles.brandTagline}>
-                {company && company.location ? `${company.location} • Cake Studio & Kitchen` : 'Cherupuzha • Cake Studio & Kitchen'}
-              </Text>
+              <Text style={styles.brandName}>Lavino Cake Studio</Text>
+              <Text style={styles.brandTagline}>Cherupuzha  •  Kitchen Atelier</Text>
             </View>
           </View>
 
-          <View style={styles.actionsRow}>
-            {/* Shop Open / Closed Toggle */}
-            <View style={styles.statusToggleContainer}>
-              <View
-                style={[
-                  styles.statusIndicator,
-                  { backgroundColor: isShopOpen ? COLORS.success : COLORS.danger },
-                ]}
-              />
-              <Text style={styles.statusLabel}>{isShopOpen ? 'Open' : 'Paused'}</Text>
-              <Switch
-                value={isShopOpen}
-                onValueChange={setIsShopOpen}
-                trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
-                thumbColor={isShopOpen ? COLORS.primary : '#ccc'}
-                style={Platform.OS === 'web' ? { transform: [{ scale: 0.8 }] } : { transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }] }}
-              />
-            </View>
-          </View>
+          <TouchableOpacity
+            style={styles.signOutBtn}
+            onPress={signOut}
+            accessibilityRole="button"
+            accessibilityLabel="Sign out"
+            hitSlop={8}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="log-out-outline" size={18} color={COLORS.primaryDark} />
+          </TouchableOpacity>
         </View>
       </View>
+
+      <ServerStatusBanner />
     </View>
   );
 };
@@ -63,66 +52,51 @@ const styles = StyleSheet.create({
     ...SHADOWS.sm,
   },
   container: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 8,
+    paddingHorizontal: 18,
+    paddingTop: 6,
+    paddingBottom: 12,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 0,
   },
   brandContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
   },
   logoBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
     ...SHADOWS.sm,
   },
   brandName: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontFamily: FONTS.display,
+    fontSize: 18,
+    fontWeight: '700',
     color: COLORS.textPrimary,
-    letterSpacing: 0.2,
+    letterSpacing: -0.2,
   },
   brandTagline: {
     fontSize: 11,
     fontWeight: '500',
     color: COLORS.textSecondary,
+    letterSpacing: 0.3,
+    marginTop: 1,
   },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  statusToggleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.background,
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 20,
+  signOutBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
-  statusIndicator: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 4,
-  },
-  statusLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-    marginRight: 2,
+    borderColor: COLORS.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

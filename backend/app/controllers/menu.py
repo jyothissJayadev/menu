@@ -1,0 +1,133 @@
+from collections import defaultdict
+
+from fastapi import Depends
+from pymongo import UpdateOne
+
+from ..common import fail, now, oid, response
+from ..middleware.request_body import read_body, read_image
+from ..models.database import db, insert, update
+from ..models.menu import CATEGORY_ORDER, by_name, is_device_image, item_values, prune_categories
+from ..services.storage import upload_image
+
+
+def get_menu(all: str = "", database=Depends(db)):
+    categories = database.categories.find({}, {"companyId": 0}).sort(CATEGORY_ORDER)
+    items = list(database.items.find({}, {"companyId": 0}))
+    include_all = all == "true"
+    grouped = defaultdict(list)
+    for item in items:
+        if is_device_image(item.get("image")):
+            item["image"] = ""
+        grouped[item["categoryId"]].append(item)
+    return response({
+        "categories": [
+            {**category, "items": grouped[category["_id"]]}
+            for category in categories if include_all or category["_id"] in grouped
+        ],
+        "allItems": items,
+    })
+
+
+def reorder(body=Depends(read_body), database=Depends(db)):
+    ids = body.get("orderedIds")
+    if not isinstance(ids, list):
+        fail(400, "orderedIds array is required")
+    updates = [
+        UpdateOne({"_id": oid(value)}, {"$set": {"position": index, "updatedAt": now()}})
+        for index, value in enumerate(ids, 1)
+    ]
+    if updates:
+        database.categories.bulk_write(updates)
+    return response({
+        "success": True, "categories": list(database.categories.find({}, {"companyId": 0}).sort(CATEGORY_ORDER)),
+    })
+
+
+def normalize_pricing(values, existing_item=None):
+    """Enforce mutually exclusive pricing: offers only apply to single-price items."""
+    base = existing_item or {}
+    has_variants_key = "variants" in values
+    effective_variants = values["variants"] if has_variants_key else (base.get("variants") or [])
+
+    if effective_variants:
+        values["offer"] = False
+        values["offerPrice"] = None
+        if has_variants_key and (not values.get("price") or values["price"] <= 0):
+            values["price"] = min(variant["price"] for variant in effective_variants)
+        return
+
+    pricing_touched = any(k in values for k in ("price", "offer", "offerPrice", "variants"))
+    if not pricing_touched:
+        return
+
+    effective_price = values["price"] if "price" in values else base.get("price")
+    if effective_price is None or effective_price <= 0:
+        fail(400, "Price must be greater than 0")
+
+    effective_offer = values["offer"] if "offer" in values else bool(base.get("offer"))
+    if not effective_offer:
+        values["offer"] = False
+        values["offerPrice"] = None
+        return
+
+    effective_offer_price = values["offerPrice"] if "offerPrice" in values else base.get("offerPrice")
+    if effective_offer_price is None or effective_offer_price <= 0:
+        fail(400, "Offer price must be greater than 0 when offer is enabled")
+    if effective_offer_price >= effective_price:
+        fail(400, "Offer price must be less than the regular price")
+    values["offer"] = True
+    values["offerPrice"] = effective_offer_price
+
+
+def create_item(submission=Depends(read_image), database=Depends(db)):
+    body, image = submission
+    if not body.get("name"):
+        fail(400, "Item name is required")
+    category_name = (body.get("categoryName") or "").strip()
+    category_id = body.get("categoryId")
+    if not category_name and not category_id:
+        fail(400, "Valid categoryId or categoryName is required")
+    values = item_values({**body, "categoryId": None} if category_name else body, creating=True)
+    if not values.get("name"):
+        fail(400, "Item name is required")
+    values["description"] = (values.get("description") or "").strip()
+    values.setdefault("variants", [])
+    if not values["variants"] and "price" not in values:
+        fail(400, "Price or at least one weight variant is required")
+    normalize_pricing(values)
+    if image:
+        values["image"], _ = upload_image(image, "cakes")
+    if category_name:
+        values["categoryId"] = by_name(database, category_name, 99)["_id"]
+    return response(insert(database.items, {
+        "image": "", "offer": False, "available": True, "variants": [],
+        **values,
+    }), 201)
+
+
+def update_item(itemId: str, submission=Depends(read_image), database=Depends(db)):
+    body, image = submission
+    query = {"_id": oid(itemId)}
+    existing_item = database.items.find_one(query)
+    if not existing_item:
+        fail(404, "Item not found")
+    category_name = (body.get("categoryName") or "").strip()
+    values = item_values({**body, "categoryId": None} if category_name else body)
+    normalize_pricing(values, existing_item=existing_item)
+    if image:
+        values["image"], _ = upload_image(image, "cakes")
+    if category_name:
+        values["categoryId"] = by_name(database, category_name, 99)["_id"]
+    item = update(database.items, query, values)
+    if not item:
+        fail(404, "Item not found")
+    prune_categories(database)
+    item.pop("companyId", None)
+    return response(item)
+
+
+def delete_item(itemId: str, database=Depends(db)):
+    if not database.items.delete_one({"_id": oid(itemId)}).deleted_count:
+        fail(404, "Item not found")
+    prune_categories(database)
+    return {"success": True, "deletedId": itemId}

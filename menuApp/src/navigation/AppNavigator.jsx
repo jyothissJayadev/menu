@@ -3,6 +3,7 @@ import React from 'react';
 import { StyleSheet, Platform } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
@@ -16,6 +17,9 @@ const Tab = createBottomTabNavigator();
 
 export const AppNavigator = () => {
   const { stats } = useApp();
+  const insets = useSafeAreaInsets();
+  const bottomPadding = insets.bottom > 0 ? insets.bottom + 10 : Platform.OS === 'ios' ? 28 : 20;
+  const tabBarHeight = 58 + bottomPadding;
 
   return (
     <NavigationContainer>
@@ -24,7 +28,13 @@ export const AppNavigator = () => {
           headerShown: false,
           tabBarActiveTintColor: COLORS.primary,
           tabBarInactiveTintColor: COLORS.textLight,
-          tabBarStyle: styles.tabBar,
+          tabBarStyle: [
+            styles.tabBar,
+            {
+              height: tabBarHeight,
+              paddingBottom: bottomPadding,
+            },
+          ],
           tabBarLabelStyle: styles.tabLabel,
           tabBarItemStyle: styles.tabItem,
           tabBarIcon: ({ focused, color, size }) => {
@@ -48,7 +58,7 @@ export const AppNavigator = () => {
           name="Orders"
           component={OrdersScreen}
           options={{
-            tabBarLabel: 'Live Orders',
+            tabBarLabel: 'Orders',
             tabBarBadge: stats.pendingCount > 0 ? stats.pendingCount : undefined,
             tabBarBadgeStyle: styles.badgeStyle,
           }}
@@ -58,7 +68,7 @@ export const AppNavigator = () => {
           name="Menu"
           component={MenuManagementScreen}
           options={{
-            tabBarLabel: 'Cake Menu',
+            tabBarLabel: 'Menu',
           }}
         />
 
@@ -74,7 +84,7 @@ export const AppNavigator = () => {
           name="History"
           component={HistoryScreen}
           options={{
-            tabBarLabel: 'History & CRM',
+            tabBarLabel: 'History',
           }}
         />
       </Tab.Navigator>
@@ -87,9 +97,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: COLORS.borderLight,
-    height: Platform.OS === 'ios' ? 86 : 64,
-    paddingBottom: Platform.OS === 'ios' ? 24 : 8,
-    paddingTop: 8,
+    paddingTop: 10,
     ...SHADOWS.md,
   },
   tabLabel: {

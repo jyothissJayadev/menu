@@ -1,5 +1,5 @@
 // src/components/CreateOrderModal.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -8,12 +8,15 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
+  Image,
   Platform,
-  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { resolveMediaUrl } from '../services/api';
+import { OrderItemDetailModal } from './OrderItemDetailModal';
+import { BookingDateTimeModal } from './BookingDateTimeModal';
 
 const extract10Digits = (val) => {
   if (!val) return '';
@@ -28,38 +31,11 @@ const extract10Digits = (val) => {
 
 const isValidIndianMobile = (p) => /^[6-9]\d{9}$/.test(p);
 
-const getTodayDateString = () => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
+const formatISO = (d) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getTomorrowDateString = () => {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getUpcomingDates = (count = 14) => {
-  const dates = [];
-  const now = new Date();
-  for (let i = 2; i <= count; i++) {
-    const d = new Date();
-    d.setDate(now.getDate() + i);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const dateStr = `${y}-${m}-${day}`;
-    const weekday = d.toLocaleDateString('en-IN', { weekday: 'short' });
-    const formatted = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-    dates.push({ dateStr, weekday, formatted });
-  }
-  return dates;
+  return `${y}-${m}-${day}`;
 };
 
 const formatDisplayDate = (dateStr) => {
@@ -67,846 +43,1136 @@ const formatDisplayDate = (dateStr) => {
   try {
     const [year, month, day] = dateStr.split('-').map(Number);
     const d = new Date(year, month - 1, day);
-    return d.toLocaleDateString('en-IN', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-    });
+    const weekday = d.toLocaleDateString('en-IN', { weekday: 'short' });
+    const monthName = d.toLocaleDateString('en-IN', { month: 'short' });
+    return `${weekday} ${day}-${monthName}`;
   } catch {
     return dateStr;
   }
 };
 
-export const CreateOrderModal = ({ visible, onClose }) => {
-  const { items, categories, createNewOrder } = useApp();
+const MONTHS_SHORT = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-  const [customerName, setCustomerName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [dateType, setDateType] = useState('today'); // 'today' | 'tomorrow' | 'custom'
-  const [customDate, setCustomDate] = useState(getTodayDateString());
-
-  // Time handling:
-  // When date is 'today', can pick ASAP or Scheduled time
-  // When date is NOT 'today', ASAP is completely hidden / not available
-  const [timeMode, setTimeMode] = useState('asap'); // 'asap' | 'custom'
-  const [hour, setHour] = useState('04');
-  const [minute, setMinute] = useState('00');
-  const [period, setPeriod] = useState('PM');
-
-  const [notes, setNotes] = useState('');
-  const [selectedItems, setSelectedItems] = useState([]); // Array of { itemId, name, variant, qty, price }
-
-  const [searchItemQuery, setSearchItemQuery] = useState('');
-  const [selectedCatFilter, setSelectedCatFilter] = useState('all');
-
-  // Track selected weight variant per item in the picker list
-  const [itemVariantSelections, setItemVariantSelections] = useState({});
-
-  const resetForm = () => {
-    setCustomerName('');
-    setPhone('');
-    setDateType('today');
-    setCustomDate(getTodayDateString());
-    setTimeMode('asap');
-    setHour('04');
-    setMinute('00');
-    setPeriod('PM');
-    setNotes('');
-    setSelectedItems([]);
-    setSearchItemQuery('');
-    setSelectedCatFilter('all');
-    setItemVariantSelections({});
-  };
-
-  const handleHourStep = (delta) => {
-    const h = parseInt(hour, 10) || 4;
-    let nextH = h + delta;
-    if (nextH > 12) nextH = 1;
-    if (nextH < 1) nextH = 12;
-    setHour(String(nextH).padStart(2, '0'));
-  };
-
-  const handleMinuteStep = (delta) => {
-    const m = parseInt(minute, 10) || 0;
-    let nextM = m + delta * 5;
-    if (nextM >= 60) nextM = 0;
-    if (nextM < 0) nextM = 55;
-    setMinute(String(nextM).padStart(2, '0'));
-  };
-
-  const togglePeriod = () => {
-    setPeriod((p) => (p === 'AM' ? 'PM' : 'AM'));
-  };
-
-  const handleQuickTime = (str) => {
-    const match = str.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-    if (match) {
-      setHour(match[1].padStart(2, '0'));
-      setMinute(match[2]);
-      setPeriod(match[3].toUpperCase());
+const parseOrderDateToISO = (dateLabel) => {
+  if (!dateLabel) return '';
+  const lower = String(dateLabel).trim().toLowerCase();
+  const now = new Date();
+  if (lower === 'today') return formatISO(now);
+  if (lower === 'tomorrow') {
+    const t = new Date(now);
+    t.setDate(t.getDate() + 1);
+    return formatISO(t);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(lower)) return lower;
+  const match = lower.match(/(\d{1,2})[\s-]+([a-z]{3})/);
+  if (match) {
+    const day = Number(match[1]);
+    const monthIdx = MONTHS_SHORT.indexOf(match[2]);
+    if (monthIdx !== -1 && day >= 1 && day <= 31) {
+      const candidate = new Date(now.getFullYear(), monthIdx, day);
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      if (candidate < todayStart) {
+        candidate.setFullYear(now.getFullYear() + 1);
+      }
+      return formatISO(candidate);
     }
-  };
+  }
+  return '';
+};
 
-  const handleClose = () => {
-    resetForm();
-    onClose();
-  };
+const MenuItemCard = ({
+  item,
+  categoryName,
+  cart,
+  onAdd,
+  onUpdateQuantity,
+  onOpenDetail,
+}) => {
+  const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
+  const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
 
-  // Filter available menu items
-  const filteredCatalog = useMemo(() => {
-    return items.filter((it) => {
-      if (selectedCatFilter !== 'all' && String(it.categoryId) !== String(selectedCatFilter)) {
-        return false;
+  const currentVariant = hasVariants ? item.variants[selectedVariantIndex] || item.variants[0] : null;
+  const cartItemId = currentVariant ? `${item._id}_${currentVariant.weight}` : String(item._id);
+  const cartItem = cart.find((c) => c.id === cartItemId);
+
+  const hasSingleOffer = !hasVariants && Boolean(item.offer) && Boolean(item.offerPrice);
+  const displayPrice = currentVariant
+    ? Number(currentVariant.offerPrice || currentVariant.price)
+    : Number(hasSingleOffer ? item.offerPrice : item.price);
+  const originalPrice = hasSingleOffer ? Number(item.price) : null;
+
+  const isSoldOut = item.available === false;
+  const imageUri = resolveMediaUrl(item.image);
+  const maxQty = cartItem ? Math.max(5, cartItem.quantity) : 5;
+
+  return (
+    <TouchableOpacity
+      style={[styles.menuCard, isSoldOut && styles.menuCardSoldOut]}
+      activeOpacity={0.85}
+      onPress={() => onOpenDetail(item)}
+    >
+      {/* Thumbnail */}
+      <View style={styles.menuThumbBox}>
+        {imageUri ? (
+          <Image
+            source={{ uri: imageUri }}
+            style={[styles.menuThumbImg, isSoldOut && { opacity: 0.55 }]}
+            resizeMode="cover"
+          />
+        ) : (
+          <View style={styles.menuThumbFallback}>
+            <Ionicons name="gift" size={28} color={COLORS.primary} />
+          </View>
+        )}
+        {isSoldOut && (
+          <View style={styles.soldOutOverlay}>
+            <Text style={styles.soldOutOverlayText}>Sold Out</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Info */}
+      <View style={styles.menuCardBody}>
+        <View>
+          <View style={styles.menuCardMetaRow}>
+            {categoryName ? (
+              <Text style={styles.menuCardCat} numberOfLines={1}>
+                {categoryName}
+              </Text>
+            ) : null}
+            {!isSoldOut && originalPrice ? (
+              <View style={styles.offerPill}>
+                <Text style={styles.offerPillText}>OFFER</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text style={styles.menuCardTitle} numberOfLines={2}>
+            {item.name}
+          </Text>
+
+          {item.description ? (
+            <Text style={styles.menuCardDesc} numberOfLines={2}>
+              {item.description}
+            </Text>
+          ) : null}
+
+          {hasVariants && (
+            <View style={styles.variantChipsRow}>
+              <Text style={styles.sizeLabel}>SIZE:</Text>
+              {item.variants.map((v, idx) => {
+                const isSelected = selectedVariantIndex === idx;
+                return (
+                  <TouchableOpacity
+                    key={`${v.weight}-${idx}`}
+                    style={[styles.variantChip, isSelected && styles.variantChipActive]}
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      setSelectedVariantIndex(idx);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.variantChipText,
+                        isSelected && styles.variantChipTextActive,
+                      ]}
+                    >
+                      {v.weight}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+        </View>
+
+        <View style={styles.menuCardFooter}>
+          <View style={styles.priceGroup}>
+            <Text style={styles.menuCardPrice}>₹{displayPrice}</Text>
+            {originalPrice ? (
+              <Text style={styles.menuCardOrigPrice}>₹{originalPrice}</Text>
+            ) : null}
+          </View>
+
+          {cartItem ? (
+            <View style={styles.cardStepper}>
+              <TouchableOpacity
+                style={styles.cardStepBtn}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  onUpdateQuantity(cartItemId, -1);
+                }}
+              >
+                <Ionicons name="remove" size={14} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+              <Text style={styles.cardStepQty}>{cartItem.quantity}</Text>
+              <TouchableOpacity
+                style={[styles.cardStepBtn, cartItem.quantity >= maxQty && { opacity: 0.35 }]}
+                disabled={cartItem.quantity >= maxQty}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  if (cartItem.quantity < maxQty) onUpdateQuantity(cartItemId, 1);
+                }}
+              >
+                <Ionicons name="add" size={14} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.addBtn}
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onAdd(item, currentVariant);
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="add" size={15} color={COLORS.textWhite} />
+              <Text style={styles.addBtnText}>ADD</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
+  const { items, categories, createNewOrder, updateOrderDetails } = useApp();
+  const isEditing = Boolean(editingOrder);
+
+  const [step, setStep] = useState('menu'); // 'menu' | 'cart' | 'checkout'
+  const [selectedCat, setSelectedCat] = useState('all');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedDetailItem, setSelectedDetailItem] = useState(null);
+
+  const [cart, setCart] = useState([]);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [pickupMode, setPickupMode] = useState(''); // '' | 'now' | 'schedule'
+  const [selectedDate, setSelectedDate] = useState('');
+  const [preservedDateLabel, setPreservedDateLabel] = useState('');
+  const [selectedTime, setSelectedTime] = useState('');
+  const [dateTimeModalOpen, setDateTimeModalOpen] = useState(false);
+  const [notes, setNotes] = useState('');
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [validationError, setValidationError] = useState(null);
+  const [errorMessage, setErrorMessage] = useState(null);
+
+  // Initialize / hydrate form state when modal opens
+  useEffect(() => {
+    if (!visible) return;
+
+    setSelectedCat('all');
+    setSearchTerm('');
+    setSelectedDetailItem(null);
+    setDateTimeModalOpen(false);
+    setIsSubmitting(false);
+    setValidationError(null);
+    setErrorMessage(null);
+
+    if (editingOrder) {
+      const hydratedCart = (editingOrder.items || []).map((line) => {
+        const catalogItem = items.find((it) => String(it._id) === String(line.itemId));
+        const variantWeight = line.variant || '';
+        const id = variantWeight ? `${line.itemId}_${variantWeight}` : String(line.itemId);
+        return {
+          id,
+          originalItemId: String(line.itemId),
+          name: line.name || catalogItem?.name || 'Cake',
+          variant: variantWeight,
+          price: Number(line.price || 0),
+          quantity: Math.max(1, Number(line.qty) || 1),
+          image: catalogItem?.image || '',
+        };
+      });
+
+      const orderDate = (editingOrder.date || '').trim();
+      const orderTime = (editingOrder.time || '').trim();
+      const isNow =
+        (!orderDate || orderDate.toLowerCase() === 'today') &&
+        (!orderTime || orderTime.toLowerCase().startsWith('asap'));
+
+      setCart(hydratedCart);
+      setName(editingOrder.customerName || editingOrder.name || '');
+      setPhone(extract10Digits(editingOrder.phone || ''));
+      setNotes(editingOrder.notes || '');
+
+      if (isNow) {
+        setPickupMode('now');
+        setSelectedDate('');
+        setPreservedDateLabel('');
+        setSelectedTime('');
+      } else {
+        const parsedIso = parseOrderDateToISO(orderDate);
+        setPickupMode('schedule');
+        setSelectedDate(parsedIso);
+        setPreservedDateLabel(parsedIso ? '' : (orderDate || 'Today'));
+        setSelectedTime(orderTime || '04:00 PM');
       }
-      if (searchItemQuery.trim()) {
-        const q = searchItemQuery.toLowerCase();
-        return (
-          it.name.toLowerCase().includes(q) ||
-          (it.description && it.description.toLowerCase().includes(q))
-        );
-      }
-      return true;
-    });
-  }, [items, selectedCatFilter, searchItemQuery]);
+      setStep('checkout');
+    } else {
+      setCart([]);
+      setName('');
+      setPhone('');
+      setPickupMode('');
+      setSelectedDate('');
+      setPreservedDateLabel('');
+      setSelectedTime('');
+      setNotes('');
+      setStep('menu');
+    }
+  }, [visible, editingOrder]);
 
-  // Set variant for an item in the selector
-  const handleSelectVariant = (itemId, variantObj) => {
-    setItemVariantSelections((prev) => ({
-      ...prev,
-      [itemId]: variantObj,
-    }));
-  };
+  const sortedCategories = useMemo(() => {
+    return [...categories].sort((a, b) => (a.position || 0) - (b.position || 0));
+  }, [categories]);
 
-  // Add an item to the order basket
-  const handleAddItemToOrder = (item) => {
-    const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
-    const chosenVariant = hasVariants
-      ? itemVariantSelections[item._id] || item.variants[0]
-      : null;
+  const categorySections = useMemo(() => {
+    const activeCats =
+      selectedCat === 'all'
+        ? sortedCategories
+        : sortedCategories.filter((c) => String(c._id) === String(selectedCat));
 
-    const variantWeight = chosenVariant ? chosenVariant.weight : '';
-    const variantPrice = chosenVariant
-      ? Number(chosenVariant.offerPrice || chosenVariant.price)
-      : Number(item.offer && item.offerPrice ? item.offerPrice : item.price);
+    return activeCats
+      .map((cat, idx) => {
+        const catItems = items.filter((item) => {
+          if (String(item.categoryId) !== String(cat._id)) return false;
+          if (searchTerm.trim()) {
+            const q = searchTerm.toLowerCase();
+            return (
+              item.name.toLowerCase().includes(q) ||
+              (item.description && item.description.toLowerCase().includes(q))
+            );
+          }
+          return true;
+        });
+        return { category: cat, categoryIndex: idx, items: catItems };
+      })
+      .filter((sec) => sec.items.length > 0);
+  }, [sortedCategories, items, selectedCat, searchTerm]);
 
-    const lineItemId = chosenVariant
-      ? `${item._id}_${chosenVariant.weight}`
-      : String(item._id);
+  const cartTotal = useMemo(
+    () => cart.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    [cart]
+  );
+  const cartCount = useMemo(
+    () => cart.reduce((sum, item) => sum + item.quantity, 0),
+    [cart]
+  );
 
-    setSelectedItems((prev) => {
-      const existing = prev.find((i) => i.lineItemId === lineItemId);
+  const addToCart = (item, selectedVariant = null, quantity = 1) => {
+    const qty = Math.max(1, Number(quantity) || 1);
+    const variantWeight = selectedVariant ? selectedVariant.weight : '';
+    const hasSingleOffer = !selectedVariant && Boolean(item.offer) && Boolean(item.offerPrice);
+    const unitPrice = selectedVariant
+      ? Number(selectedVariant.offerPrice || selectedVariant.price)
+      : Number(hasSingleOffer ? item.offerPrice : item.price);
+    const cartItemId = selectedVariant ? `${item._id}_${selectedVariant.weight}` : String(item._id);
+
+    setCart((prev) => {
+      const existing = prev.find((i) => i.id === cartItemId);
       if (existing) {
+        const maxAllowed = Math.max(5, existing.quantity);
         return prev.map((i) =>
-          i.lineItemId === lineItemId ? { ...i, qty: Math.min(5, i.qty + 1) } : i
+          i.id === cartItemId ? { ...i, quantity: Math.min(maxAllowed, i.quantity + qty) } : i
         );
       }
       return [
         ...prev,
         {
-          lineItemId,
-          itemId: item._id,
+          id: cartItemId,
+          originalItemId: String(item._id),
           name: item.name,
           variant: variantWeight,
-          price: variantPrice,
-          qty: 1,
+          price: unitPrice,
+          quantity: Math.min(5, qty),
+          image: item.image || '',
         },
       ];
     });
   };
 
-  // Update quantity in order basket (deselect when reaching 0, max 5)
-  const handleUpdateQty = (lineItemId, delta) => {
-    setSelectedItems((prev) =>
+  const setItemQuantity = (item, selectedVariant = null, exactQty = 1) => {
+    const variantWeight = selectedVariant ? selectedVariant.weight : '';
+    const hasSingleOffer = !selectedVariant && Boolean(item.offer) && Boolean(item.offerPrice);
+    const unitPrice = selectedVariant
+      ? Number(selectedVariant.offerPrice || selectedVariant.price)
+      : Number(hasSingleOffer ? item.offerPrice : item.price);
+    const cartItemId = selectedVariant ? `${item._id}_${selectedVariant.weight}` : String(item._id);
+
+    setCart((prev) => {
+      if (exactQty <= 0) {
+        return prev.filter((i) => i.id !== cartItemId);
+      }
+      const existing = prev.find((i) => i.id === cartItemId);
+      const maxAllowed = existing ? Math.max(5, existing.quantity) : 5;
+      const clampedQty = Math.min(maxAllowed, exactQty);
+      if (existing) {
+        return prev.map((i) =>
+          i.id === cartItemId ? { ...i, quantity: clampedQty } : i
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: cartItemId,
+          originalItemId: String(item._id),
+          name: item.name,
+          variant: variantWeight,
+          price: unitPrice,
+          quantity: clampedQty,
+          image: item.image || '',
+        },
+      ];
+    });
+  };
+
+  const updateQuantity = (cartItemId, delta) => {
+    setCart((prev) =>
       prev
-        .map((i) => {
-          if (i.lineItemId === lineItemId) {
-            const newQty = i.qty + delta;
-            if (newQty <= 0) return null; // Deselected / removed from basket
-            return { ...i, qty: Math.min(5, newQty) }; // Max 5
+        .map((item) => {
+          if (item.id === cartItemId) {
+            const nextQty = item.quantity + delta;
+            if (nextQty <= 0) return null;
+            const maxAllowed = Math.max(5, item.quantity);
+            return { ...item, quantity: Math.min(maxAllowed, nextQty) };
           }
-          return i;
+          return item;
         })
         .filter(Boolean)
     );
   };
 
-  const handleRemoveLineItem = (lineItemId) => {
-    setSelectedItems((prev) => prev.filter((i) => i.lineItemId !== lineItemId));
+  const removeFromCart = (cartItemId) => {
+    setCart((prev) => prev.filter((i) => i.id !== cartItemId));
   };
 
-  const orderTotal = useMemo(() => {
-    return selectedItems.reduce((sum, i) => sum + i.price * i.qty, 0);
-  }, [selectedItems]);
+  const clearCart = () => {
+    setCart([]);
+  };
 
-  const totalItemCount = useMemo(() => {
-    return selectedItems.reduce((sum, i) => sum + i.qty, 0);
-  }, [selectedItems]);
-
-  const handleSubmit = async () => {
-    if (!customerName.trim()) {
-      const msg = 'Please enter customer name.';
-      if (Platform.OS === 'web') window.alert(msg);
-      else Alert.alert('Missing Name', msg);
+  const handleModeSelect = (mode) => {
+    if (validationError) setValidationError(null);
+    if (mode === 'now') {
+      setPickupMode('now');
+      setSelectedDate('');
+      setPreservedDateLabel('');
+      setSelectedTime('');
       return;
     }
-    if (!phone.trim()) {
-      const msg = 'Please enter user phone number.';
-      if (Platform.OS === 'web') window.alert(msg);
-      else Alert.alert('Missing Phone', msg);
+    setDateTimeModalOpen(true);
+  };
+
+  const handleModalConfirm = (dateStr, timeStr) => {
+    setPickupMode('schedule');
+    setSelectedDate(dateStr);
+    setPreservedDateLabel('');
+    setSelectedTime(timeStr);
+    setValidationError(null);
+    setDateTimeModalOpen(false);
+  };
+
+  const handleSubmitOrder = async () => {
+    if (cart.length === 0) {
+      setValidationError('Your cart is empty. Please add cakes to place an order.');
       return;
     }
-    if (!isValidIndianMobile(phone)) {
-      const msg = 'Please enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9 (e.g. 9847123456).';
-      if (Platform.OS === 'web') window.alert(msg);
-      else Alert.alert('Invalid Mobile Number', msg);
+    if (!name.trim()) {
+      setValidationError('Please enter customer name.');
       return;
     }
-    if (selectedItems.length === 0) {
-      const msg = 'Please add at least one cake/item to the order.';
-      if (Platform.OS === 'web') window.alert(msg);
-      else Alert.alert('No Items', msg);
+    if (!phone.trim() || !isValidIndianMobile(phone)) {
+      setValidationError('Please enter a valid 10-digit Indian mobile number.');
       return;
     }
-
-    if (dateType === 'custom' && customDate < getTodayDateString()) {
-      const msg = 'Previous dates cannot be selected. Please choose today or a future date.';
-      if (Platform.OS === 'web') window.alert(msg);
-      else Alert.alert('Invalid Date', msg);
+    if (!pickupMode) {
+      setValidationError('Please choose Now or Schedule for pickup.');
+      return;
+    }
+    if (pickupMode === 'schedule' && ((!selectedDate && !preservedDateLabel) || !selectedTime)) {
+      setValidationError('Please select pickup date and time.');
       return;
     }
 
-    const isToday = dateType === 'today';
-    const resolvedDate =
-      dateType === 'today'
-        ? 'Today'
-        : dateType === 'tomorrow'
-        ? 'Tomorrow'
-        : formatDisplayDate(customDate);
+    setIsSubmitting(true);
+    setValidationError(null);
+    setErrorMessage(null);
 
-    const resolvedTime =
-      isToday && timeMode === 'asap'
-        ? 'ASAP (~30m)'
-        : `${hour}:${minute} ${period}`;
+    try {
+      const resolvedDate =
+        pickupMode === 'now'
+          ? 'Today'
+          : selectedDate
+          ? formatDisplayDate(selectedDate)
+          : preservedDateLabel || 'Today';
+      const resolvedTime = pickupMode === 'now' ? 'ASAP' : selectedTime;
 
-    const payload = {
-      name: customerName.trim(),
-      customerName: customerName.trim(),
-      phone: `+91 ${phone.trim()}`,
-      date: resolvedDate,
-      time: resolvedTime,
-      table: 'Takeaway',
-      notes: notes.trim(),
-      items: selectedItems.map((i) => ({
-        itemId: i.itemId,
-        name: i.name,
-        variant: i.variant,
-        qty: i.qty,
-        price: i.price,
-      })),
-    };
+      const payload = {
+        name: name.trim(),
+        phone: `+91 ${phone.trim()}`,
+        date: resolvedDate,
+        time: resolvedTime,
+        table: editingOrder?.table || 'Takeaway',
+        notes: notes.trim(),
+        items: cart.map((i) => ({
+          itemId: i.originalItemId,
+          name: i.name,
+          variant: i.variant || '',
+          qty: i.quantity,
+          price: i.price,
+        })),
+      };
 
-    await createNewOrder(payload);
-    handleClose();
+      if (isEditing) {
+        await updateOrderDetails(editingOrder._id, payload);
+      } else {
+        await createNewOrder(payload);
+      }
+      onClose();
+    } catch (err) {
+      setErrorMessage(err.message || 'Could not save order. Please try again.');
+      setIsSubmitting(false);
+    }
+  };
+
+  const hasScheduledSlot =
+    pickupMode === 'schedule' && Boolean((selectedDate || preservedDateLabel) && selectedTime);
+  const pickupActive = pickupMode === 'now' || hasScheduledSlot;
+  const pickupDisplay =
+    pickupMode === 'now'
+      ? 'Today • ASAP'
+      : hasScheduledSlot
+      ? `${selectedDate ? formatDisplayDate(selectedDate) : preservedDateLabel} • ${selectedTime}`
+      : '';
+
+  const headerTitle =
+    step === 'menu'
+      ? isEditing
+        ? 'Edit Order Menu'
+        : 'Lavino Cake Studio'
+      : step === 'cart'
+      ? 'Your Cake Cart'
+      : isEditing
+      ? `Edit Order #${editingOrder?.orderNumber || editingOrder?.orderNo?.replace('ORD-', '') || ''}`
+      : 'Checkout';
+
+  const headerSubtitle =
+    step === 'menu'
+      ? 'Cherupuzha • Cake Studio & Kitchen'
+      : step === 'cart'
+      ? 'Lavino Cake Studio • Cherupuzha'
+      : 'Lavino Cake Studio • Pickup Order';
+
+  const handleBack = () => {
+    if (step === 'checkout') setStep('cart');
+    else if (step === 'cart') setStep('menu');
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={handleClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.sheetContainer}>
-          {/* Header */}
+          {/* Header matching webMenu AppHeader */}
           <View style={styles.header}>
-            <View>
-              <View style={styles.headerTitleRow}>
-                <Ionicons name="receipt" size={20} color={COLORS.primaryDark} />
-                <Text style={styles.modalTitle}>Create New Order</Text>
+            <View style={styles.headerLeft}>
+              {step !== 'menu' ? (
+                <TouchableOpacity
+                  style={styles.headerIconBtn}
+                  onPress={handleBack}
+                  accessibilityLabel="Go back"
+                >
+                  <Ionicons name="arrow-back" size={18} color={COLORS.primaryDark} />
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.headerLogoBadge}>
+                  <Ionicons name="gift" size={18} color={COLORS.textWhite} />
+                </View>
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  {headerTitle}
+                </Text>
+                <Text style={styles.headerSubtitle} numberOfLines={1}>
+                  {headerSubtitle}
+                </Text>
               </View>
-              <Text style={styles.modalSubtitle}>
-                Add manual phone, counter, or WhatsApp cake orders
-              </Text>
             </View>
-            <TouchableOpacity style={styles.closeBtn} onPress={handleClose}>
-              <Ionicons name="close" size={20} color={COLORS.textSecondary} />
-            </TouchableOpacity>
+
+            <View style={styles.headerRight}>
+              {step === 'cart' && cartCount > 0 && (
+                <TouchableOpacity style={styles.clearCartBtn} onPress={clearCart}>
+                  <Text style={styles.clearCartText}>Clear Cart</Text>
+                </TouchableOpacity>
+              )}
+              {step === 'checkout' && (
+                <View style={styles.headerPricePill}>
+                  <Text style={styles.headerPriceText}>₹{cartTotal}</Text>
+                </View>
+              )}
+              <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityLabel="Close">
+                <Ionicons name="close" size={20} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
           </View>
 
-          <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-            {/* Customer Details Form */}
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeader}>
-                <Ionicons name="person-circle-outline" size={16} color={COLORS.primary} />
-                <Text style={styles.sectionTitle}>Customer Information</Text>
-              </View>
-
-              <View style={styles.row}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.inputLabel}>Customer Name *</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="e.g. Rahul Sharma"
-                    placeholderTextColor={COLORS.textLight}
-                    value={customerName}
-                    onChangeText={setCustomerName}
-                  />
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>User Phone (10 digits) *</Text>
-                  <View style={styles.phoneInputContainer}>
-                    <View style={styles.countryCodeBadge}>
-                      <Text style={styles.countryCodeText}>🇮🇳 +91</Text>
-                    </View>
-                    <TextInput
-                      style={styles.phoneInput}
-                      placeholder="98471 23456"
-                      placeholderTextColor={COLORS.textLight}
-                      keyboardType="number-pad"
-                      maxLength={10}
-                      value={phone}
-                      onChangeText={(val) => setPhone(extract10Digits(val))}
-                    />
-                    {phone.length === 10 && isValidIndianMobile(phone) && (
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={16}
-                        color={COLORS.success}
-                        style={{ marginRight: 6 }}
-                      />
-                    )}
-                  </View>
-                  {phone.length > 0 && !isValidIndianMobile(phone) && (
-                    <Text style={styles.phoneErrorText}>
-                      {phone.length < 10
-                        ? `${10 - phone.length} more digit${10 - phone.length === 1 ? '' : 's'} needed`
-                        : 'Must start with 6, 7, 8, or 9'}
+          {/* Edit Mode Quick Step Switcher */}
+          {isEditing && (
+            <View style={styles.editStepBar}>
+              {[
+                { key: 'menu', label: '1. Menu' },
+                { key: 'cart', label: `2. Cart (${cartCount})` },
+                { key: 'checkout', label: '3. Details' },
+              ].map((s) => {
+                const active = step === s.key;
+                return (
+                  <TouchableOpacity
+                    key={s.key}
+                    style={[styles.editStepPill, active && styles.editStepPillActive]}
+                    onPress={() => setStep(s.key)}
+                  >
+                    <Text style={[styles.editStepText, active && styles.editStepTextActive]}>
+                      {s.label}
                     </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+
+          {/* STEP 1: MENU BROWSING */}
+          {step === 'menu' && (
+            <View style={styles.stepWrapper}>
+              <ScrollView
+                style={styles.scrollBody}
+                contentContainerStyle={[
+                  styles.menuScrollContent,
+                  cartCount > 0 && { paddingBottom: 100 },
+                ]}
+                showsVerticalScrollIndicator={false}
+              >
+                {/* Search Bar */}
+                <View style={styles.searchBar}>
+                  <Ionicons name="search" size={16} color={COLORS.textLight} />
+                  <TextInput
+                    style={styles.searchInput}
+                    placeholder="Search cakes, pastries, desserts..."
+                    placeholderTextColor={COLORS.textLight}
+                    value={searchTerm}
+                    onChangeText={setSearchTerm}
+                  />
+                  {searchTerm.length > 0 && (
+                    <TouchableOpacity onPress={() => setSearchTerm('')}>
+                      <Ionicons name="close-circle" size={16} color={COLORS.textLight} />
+                    </TouchableOpacity>
                   )}
                 </View>
-              </View>
 
-              {/* Order Date & Pickup Time (Unified Schedule) */}
-              <View style={styles.dateTimeContainer}>
-                <View style={styles.dateTimeHeaderRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                    <Ionicons name="calendar-outline" size={14} color={COLORS.primary} />
-                    <Text style={styles.inputLabel}>Delivery / Pickup Schedule *</Text>
-                  </View>
-                  <View style={styles.todayDefaultBadge}>
-                    <Text style={styles.todayDefaultText}>
-                      {dateType === 'today'
-                        ? `Today • ${timeMode === 'asap' ? 'ASAP' : `${hour}:${minute} ${period}`}`
-                        : dateType === 'tomorrow'
-                        ? `Tomorrow • ${hour}:${minute} ${period}`
-                        : `${formatDisplayDate(customDate)} • ${hour}:${minute} ${period}`}
+                {/* Category Horizontal Filter Pills */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.catScroll}
+                  contentContainerStyle={styles.catScrollContent}
+                >
+                  <TouchableOpacity
+                    style={[styles.catPill, selectedCat === 'all' && styles.catPillActive]}
+                    onPress={() => setSelectedCat('all')}
+                  >
+                    <Text
+                      style={[styles.catPillText, selectedCat === 'all' && styles.catPillTextActive]}
+                    >
+                      All ({items.length})
                     </Text>
-                  </View>
-                </View>
+                  </TouchableOpacity>
 
-                {/* 1. Date Pills */}
-                <Text style={styles.subStepLabel}>1. Choose Date</Text>
-                <View style={styles.datePillRow}>
-                  {[
-                    { key: 'today', label: 'Today' },
-                    { key: 'tomorrow', label: 'Tomorrow' },
-                    {
-                      key: 'custom',
-                      label: dateType === 'custom' && customDate ? `📅 ${formatDisplayDate(customDate)}` : 'Pick Date 📅',
-                    },
-                  ].map((d) => {
-                    const isSelected = dateType === d.key;
+                  {sortedCategories.map((cat, idx) => {
+                    const count = items.filter((i) => String(i.categoryId) === String(cat._id)).length;
+                    const isSelected = String(selectedCat) === String(cat._id);
                     return (
                       <TouchableOpacity
-                        key={d.key}
-                        style={[styles.datePill, isSelected && styles.datePillActive]}
-                        onPress={() => {
-                          setDateType(d.key);
-                          if (d.key !== 'today') {
-                            setTimeMode('custom');
-                          }
-                        }}
+                        key={cat._id}
+                        style={[styles.catPill, isSelected && styles.catPillActive]}
+                        onPress={() => setSelectedCat(cat._id)}
                       >
-                        <Text
-                          style={[
-                            styles.datePillText,
-                            isSelected && styles.datePillTextActive,
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {d.label}
+                        <Text style={[styles.catPillText, isSelected && styles.catPillTextActive]}>
+                          #{idx + 1} {cat.name} ({count})
                         </Text>
                       </TouchableOpacity>
                     );
                   })}
-                </View>
+                </ScrollView>
 
-                {/* Upcoming 14 Days Scroll when Pick Date is active */}
-                {dateType === 'custom' && (
-                  <View style={styles.upcomingDatesBox}>
-                    <Text style={styles.upcomingDatesTitle}>
-                      Upcoming Days (Previous dates blocked):
-                    </Text>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.upcomingDatesScroll}
-                    >
-                      {getUpcomingDates(14).map((d) => {
-                        const isSelected = customDate === d.dateStr;
-                        return (
-                          <TouchableOpacity
-                            key={d.dateStr}
-                            style={[
-                              styles.upcomingDateChip,
-                              isSelected && styles.upcomingDateChipActive,
-                            ]}
-                            onPress={() => {
-                              setCustomDate(d.dateStr);
-                              setTimeMode('custom');
-                            }}
-                          >
-                            <Text
-                              style={[
-                                styles.upcomingDateWeekday,
-                                isSelected && styles.upcomingDateTextActive,
-                              ]}
-                            >
-                              {d.weekday}
-                            </Text>
-                            <Text
-                              style={[
-                                styles.upcomingDateText,
-                                isSelected && styles.upcomingDateTextActive,
-                              ]}
-                            >
-                              {d.formatted}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </ScrollView>
-                  </View>
-                )}
-
-                {/* 2. Time Selection (Auto provided together with Date) */}
-                <Text style={[styles.subStepLabel, { marginTop: 10 }]}>2. Choose Time</Text>
-                {dateType === 'today' ? (
-                  /* Today: Can toggle ASAP or Set Exact Time */
-                  <View style={{ gap: 8 }}>
-                    <View style={styles.timeModeRow}>
-                      <TouchableOpacity
-                        style={[styles.timeModeBtn, timeMode === 'asap' && styles.timeModeBtnActive]}
-                        onPress={() => setTimeMode('asap')}
-                      >
-                        <Ionicons
-                          name="flash"
-                          size={13}
-                          color={timeMode === 'asap' ? '#FFF' : COLORS.primary}
-                        />
-                        <Text
-                          style={[
-                            styles.timeModeBtnText,
-                            timeMode === 'asap' && styles.timeModeBtnTextActive,
-                          ]}
-                        >
-                          ASAP (~30m)
-                        </Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={[styles.timeModeBtn, timeMode === 'custom' && styles.timeModeBtnActive]}
-                        onPress={() => setTimeMode('custom')}
-                      >
-                        <Ionicons
-                          name="time-outline"
-                          size={13}
-                          color={timeMode === 'custom' ? '#FFF' : COLORS.textPrimary}
-                        />
-                        <Text
-                          style={[
-                            styles.timeModeBtnText,
-                            timeMode === 'custom' && styles.timeModeBtnTextActive,
-                          ]}
-                        >
-                          Scheduled Time
-                        </Text>
-                      </TouchableOpacity>
+                {/* Section-Wise Menu Items */}
+                {categorySections.length === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <View style={styles.emptyIconBox}>
+                      <Ionicons name="gift-outline" size={32} color={COLORS.primary} />
                     </View>
-
-                    {timeMode === 'custom' && (
-                      <View style={styles.alarmTimeCard}>
-                        {/* Alarm Stepper */}
-                        <View style={styles.steppersRow}>
-                          {/* Hour */}
-                          <View style={styles.timeWheelCol}>
-                            <Text style={styles.wheelLabel}>Hour</Text>
-                            <View style={styles.unitStepper}>
-                              <TouchableOpacity style={styles.unitBtn} onPress={() => handleHourStep(-1)}>
-                                <Ionicons name="remove" size={13} color={COLORS.primaryDark} />
-                              </TouchableOpacity>
-                              <Text style={styles.unitValue}>{hour}</Text>
-                              <TouchableOpacity style={styles.unitBtn} onPress={() => handleHourStep(1)}>
-                                <Ionicons name="add" size={13} color={COLORS.primaryDark} />
-                              </TouchableOpacity>
-                            </View>
-                          </View>
-
-                          <Text style={styles.timeColon}>:</Text>
-
-                          {/* Minute */}
-                          <View style={styles.timeWheelCol}>
-                            <Text style={styles.wheelLabel}>Minute</Text>
-                            <View style={styles.unitStepper}>
-                              <TouchableOpacity style={styles.unitBtn} onPress={() => handleMinuteStep(-1)}>
-                                <Ionicons name="remove" size={13} color={COLORS.primaryDark} />
-                              </TouchableOpacity>
-                              <Text style={styles.unitValue}>{minute}</Text>
-                              <TouchableOpacity style={styles.unitBtn} onPress={() => handleMinuteStep(1)}>
-                                <Ionicons name="add" size={13} color={COLORS.primaryDark} />
-                              </TouchableOpacity>
-                            </View>
-                          </View>
-
-                          {/* Period */}
-                          <View style={styles.timeWheelCol}>
-                            <Text style={styles.wheelLabel}>AM / PM</Text>
-                            <TouchableOpacity style={styles.periodToggleBtn} onPress={togglePeriod}>
-                              <Text style={styles.periodText}>{period}</Text>
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-
-                        {/* Quick Chips */}
-                        <View style={styles.quickTimeRow}>
-                          {['10:00 AM', '01:00 PM', '04:00 PM', '06:30 PM', '08:00 PM'].map((qTime) => {
-                            const isQSelected = `${hour}:${minute} ${period}` === qTime;
-                            return (
-                              <TouchableOpacity
-                                key={qTime}
-                                style={[styles.quickTimeChip, isQSelected && styles.quickTimeChipActive]}
-                                onPress={() => handleQuickTime(qTime)}
-                              >
-                                <Text
-                                  style={[
-                                    styles.quickTimeText,
-                                    isQSelected && styles.quickTimeTextActive,
-                                  ]}
-                                >
-                                  {qTime}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-                      </View>
-                    )}
+                    <Text style={styles.emptyTitle}>No Bakes Found</Text>
+                    <Text style={styles.emptySubtitle}>
+                      {searchTerm
+                        ? `No items matched "${searchTerm}". Try another search keyword.`
+                        : 'No items available in this category.'}
+                    </Text>
                   </View>
                 ) : (
-                  /* Tomorrow / Future Date: ASAP is strictly hidden. Alarm Stepper is provided */
-                  <View style={styles.alarmTimeCard}>
-                    <View style={styles.steppersRow}>
-                      {/* Hour */}
-                      <View style={styles.timeWheelCol}>
-                        <Text style={styles.wheelLabel}>Hour</Text>
-                        <View style={styles.unitStepper}>
-                          <TouchableOpacity style={styles.unitBtn} onPress={() => handleHourStep(-1)}>
-                            <Ionicons name="remove" size={13} color={COLORS.primaryDark} />
-                          </TouchableOpacity>
-                          <Text style={styles.unitValue}>{hour}</Text>
-                          <TouchableOpacity style={styles.unitBtn} onPress={() => handleHourStep(1)}>
-                            <Ionicons name="add" size={13} color={COLORS.primaryDark} />
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-
-                      <Text style={styles.timeColon}>:</Text>
-
-                      {/* Minute */}
-                      <View style={styles.timeWheelCol}>
-                        <Text style={styles.wheelLabel}>Minute</Text>
-                        <View style={styles.unitStepper}>
-                          <TouchableOpacity style={styles.unitBtn} onPress={() => handleMinuteStep(-1)}>
-                            <Ionicons name="remove" size={13} color={COLORS.primaryDark} />
-                          </TouchableOpacity>
-                          <Text style={styles.unitValue}>{minute}</Text>
-                          <TouchableOpacity style={styles.unitBtn} onPress={() => handleMinuteStep(1)}>
-                            <Ionicons name="add" size={13} color={COLORS.primaryDark} />
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-
-                      {/* Period */}
-                      <View style={styles.timeWheelCol}>
-                        <Text style={styles.wheelLabel}>AM / PM</Text>
-                        <TouchableOpacity style={styles.periodToggleBtn} onPress={togglePeriod}>
-                          <Text style={styles.periodText}>{period}</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-
-                    {/* Quick Chips */}
-                    <View style={styles.quickTimeRow}>
-                      {['10:00 AM', '01:00 PM', '04:00 PM', '06:30 PM', '08:00 PM'].map((qTime) => {
-                        const isQSelected = `${hour}:${minute} ${period}` === qTime;
-                        return (
-                          <TouchableOpacity
-                            key={qTime}
-                            style={[styles.quickTimeChip, isQSelected && styles.quickTimeChipActive]}
-                            onPress={() => handleQuickTime(qTime)}
-                          >
-                            <Text
-                              style={[
-                                styles.quickTimeText,
-                                isQSelected && styles.quickTimeTextActive,
-                              ]}
-                            >
-                              {qTime}
+                  <View style={styles.sectionsList}>
+                    {categorySections.map((sec) => (
+                      <View key={sec.category._id} style={styles.categorySection}>
+                        <View style={styles.sectionHeaderBanner}>
+                          <View style={styles.sectionHeaderLeft}>
+                            <View style={styles.sectionIndexBadge}>
+                              <Text style={styles.sectionIndexText}>#{sec.categoryIndex + 1}</Text>
+                            </View>
+                            <Text style={styles.sectionName} numberOfLines={1}>
+                              {sec.category.name}
                             </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                          </View>
+                          <View style={styles.sectionCountBadge}>
+                            <Text style={styles.sectionCountText}>
+                              {sec.items.length} {sec.items.length === 1 ? 'cake' : 'cakes'}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.sectionItemsCol}>
+                          {sec.items.map((item) => (
+                            <MenuItemCard
+                              key={item._id}
+                              item={item}
+                              categoryName={sec.category.name}
+                              cart={cart}
+                              onAdd={addToCart}
+                              onUpdateQuantity={updateQuantity}
+                              onOpenDetail={setSelectedDetailItem}
+                            />
+                          ))}
+                        </View>
+                      </View>
+                    ))}
                   </View>
                 )}
-              </View>
+              </ScrollView>
 
-              {/* Special Note / Cake Inscription */}
-              <Text style={styles.inputLabel}>Special Request / Cake Inscription Note</Text>
-              <TextInput
-                style={[styles.textInput, styles.noteInput]}
-                placeholder="e.g. Write 'Happy 25th Anniversary Mom & Dad' in chocolate ganache..."
-                placeholderTextColor={COLORS.textLight}
-                multiline
-                numberOfLines={2}
-                value={notes}
-                onChangeText={setNotes}
-              />
-            </View>
-
-            {/* Selected Items Basket */}
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeader}>
-                <Ionicons name="cart-outline" size={16} color={COLORS.primary} />
-                <Text style={styles.sectionTitle}>
-                  Order Items ({totalItemCount})
-                </Text>
-                <View style={{ flex: 1 }} />
-                <Text style={styles.sectionSubtotal}>Subtotal: ₹{orderTotal}</Text>
-              </View>
-
-              {selectedItems.length === 0 ? (
-                <View style={styles.emptyBasketBox}>
-                  <Ionicons name="gift-outline" size={24} color={COLORS.textLight} />
-                  <Text style={styles.emptyBasketText}>
-                    No items selected yet. Choose cakes from the menu catalog below.
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.basketList}>
-                  {selectedItems.map((item) => (
-                    <View key={item.lineItemId} style={styles.basketItemRow}>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text style={styles.basketItemName} numberOfLines={1}>
-                            {item.name}
+              {/* Floating Bottom View Cart Bar matching webMenu */}
+              {cartCount > 0 && (
+                <View style={styles.floatingBarWrap}>
+                  <TouchableOpacity
+                    style={styles.floatingCartBar}
+                    onPress={() => setStep('cart')}
+                    activeOpacity={0.9}
+                  >
+                    <View style={styles.floatingCartLeft}>
+                      <View style={styles.floatingBagIcon}>
+                        <Ionicons name="bag-handle" size={20} color={COLORS.textWhite} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.floatingMetaRow}>
+                          <Text style={styles.floatingCountText}>
+                            {cartCount} {cartCount === 1 ? 'item' : 'items'}
                           </Text>
-                          {item.variant ? (
-                            <View style={styles.basketVariantBadge}>
-                              <Text style={styles.basketVariantText}>{item.variant}</Text>
-                            </View>
-                          ) : null}
+                          <Text style={styles.floatingDot}>•</Text>
+                          <Text style={styles.floatingTotalText}>₹{cartTotal}</Text>
                         </View>
-                        <Text style={styles.basketItemPrice}>
-                          ₹{item.price} each • ₹{item.price * item.qty}
+                        <Text style={styles.floatingSummaryText} numberOfLines={1}>
+                          {cart
+                            .map((c) => `${c.quantity}x ${c.name}${c.variant ? ` (${c.variant})` : ''}`)
+                            .join(', ')}
                         </Text>
                       </View>
-
-                      {/* Quantity Stepper */}
-                      <View style={styles.stepperContainer}>
-                        <TouchableOpacity
-                          style={styles.stepperBtn}
-                          onPress={() => handleUpdateQty(item.lineItemId, -1)}
-                        >
-                          <Ionicons name="remove" size={14} color={COLORS.primaryDark} />
-                        </TouchableOpacity>
-                        <Text style={styles.stepperQty}>{item.qty}</Text>
-                        <TouchableOpacity
-                          style={[styles.stepperBtn, item.qty >= 5 && { opacity: 0.3 }]}
-                          disabled={item.qty >= 5}
-                          onPress={() => item.qty < 5 && handleUpdateQty(item.lineItemId, 1)}
-                        >
-                          <Ionicons name="add" size={14} color={COLORS.primaryDark} />
-                        </TouchableOpacity>
-                      </View>
-
-                      {/* Remove Button */}
-                      <TouchableOpacity
-                        style={styles.removeLineBtn}
-                        onPress={() => handleRemoveLineItem(item.lineItemId)}
-                      >
-                        <Ionicons name="trash-outline" size={15} color={COLORS.danger} />
-                      </TouchableOpacity>
                     </View>
-                  ))}
+
+                    <View style={styles.viewCartPill}>
+                      <Text style={styles.viewCartPillText}>View Cart</Text>
+                      <Ionicons name="chevron-forward" size={15} color={COLORS.primary} />
+                    </View>
+                  </TouchableOpacity>
                 </View>
               )}
             </View>
+          )}
 
-            {/* Menu Items Catalog Picker */}
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeader}>
-                <Ionicons name="grid-outline" size={16} color={COLORS.primary} />
-                <Text style={styles.sectionTitle}>Add Cakes & Items from Catalog</Text>
-              </View>
-
-              {/* Search & Category Filter */}
-              <View style={styles.catalogSearchRow}>
-                <Ionicons name="search" size={15} color={COLORS.textLight} />
-                <TextInput
-                  style={styles.catalogSearchInput}
-                  placeholder="Search catalog items..."
-                  placeholderTextColor={COLORS.textLight}
-                  value={searchItemQuery}
-                  onChangeText={setSearchItemQuery}
-                />
-                {searchItemQuery.length > 0 && (
-                  <TouchableOpacity onPress={() => setSearchItemQuery('')}>
-                    <Ionicons name="close-circle" size={16} color={COLORS.textLight} />
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              {/* Category Pills */}
+          {/* STEP 2: CART REVIEW */}
+          {step === 'cart' && (
+            <View style={styles.stepWrapper}>
               <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.catScroll}
-                contentContainerStyle={{ gap: 6, paddingVertical: 4 }}
+                style={styles.scrollBody}
+                contentContainerStyle={[
+                  styles.cartScrollContent,
+                  cart.length > 0 && { paddingBottom: 105 },
+                ]}
+                showsVerticalScrollIndicator={false}
               >
-                <TouchableOpacity
-                  style={[
-                    styles.catFilterPill,
-                    selectedCatFilter === 'all' && styles.catFilterPillActive,
-                  ]}
-                  onPress={() => setSelectedCatFilter('all')}
-                >
-                  <Text
-                    style={[
-                      styles.catFilterText,
-                      selectedCatFilter === 'all' && styles.catFilterTextActive,
-                    ]}
-                  >
-                    All ({items.length})
-                  </Text>
-                </TouchableOpacity>
-                {categories.map((c) => (
-                  <TouchableOpacity
-                    key={c._id}
-                    style={[
-                      styles.catFilterPill,
-                      selectedCatFilter === c._id && styles.catFilterPillActive,
-                    ]}
-                    onPress={() => setSelectedCatFilter(c._id)}
-                  >
-                    <Text
-                      style={[
-                        styles.catFilterText,
-                        selectedCatFilter === c._id && styles.catFilterTextActive,
-                      ]}
-                    >
-                      {c.name}
+                {cart.length === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <View style={styles.emptyIconBox}>
+                      <Ionicons name="bag-handle-outline" size={34} color={COLORS.primary} />
+                    </View>
+                    <Text style={styles.emptyTitle}>Your Cart is Empty</Text>
+                    <Text style={styles.emptySubtitle}>
+                      No cakes selected yet. Browse the menu collection to add cakes to this order.
                     </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-
-              {/* Item Cards to Pick */}
-              <View style={styles.catalogItemsList}>
-                {filteredCatalog.map((it) => {
-                  const hasVariants = Array.isArray(it.variants) && it.variants.length > 0;
-                  const activeVariant = hasVariants
-                    ? itemVariantSelections[it._id] || it.variants[0]
-                    : null;
-                  const activePrice = activeVariant
-                    ? (activeVariant.offerPrice || activeVariant.price)
-                    : (it.offer && it.offerPrice ? it.offerPrice : it.price);
-
-                  return (
-                    <View key={it._id} style={styles.catalogCard}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.catalogItemName}>{it.name}</Text>
-                        <Text style={styles.catalogItemPrice}>₹{activePrice}</Text>
-
-                        {/* Weight Variants Chips if cake has variants */}
-                        {hasVariants && (
-                          <View style={styles.variantChipsGroup}>
-                            {it.variants.map((v, vIdx) => {
-                              const isVariantActive =
-                                activeVariant && activeVariant.weight === v.weight;
-                              return (
-                                <TouchableOpacity
-                                  key={vIdx}
-                                  style={[
-                                    styles.variantChipBtn,
-                                    isVariantActive && styles.variantChipBtnActive,
-                                  ]}
-                                  onPress={() => handleSelectVariant(it._id, v)}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.variantChipBtnText,
-                                      isVariantActive && styles.variantChipBtnTextActive,
-                                    ]}
-                                  >
-                                    {v.weight} (₹{v.price})
-                                  </Text>
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        )}
+                    <TouchableOpacity
+                      style={styles.exploreMenuBtn}
+                      onPress={() => setStep('menu')}
+                    >
+                      <Text style={styles.exploreMenuBtnText}>Explore Cake Menu</Text>
+                      <Ionicons name="chevron-forward" size={16} color={COLORS.textWhite} />
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={styles.cartCardsStack}>
+                    {/* Selected Cakes Card */}
+                    <View style={styles.whiteCard}>
+                      <View style={styles.cartCardHeader}>
+                        <Text style={styles.cartCardHeading}>
+                          SELECTED CAKES ({cartCount})
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.addMorePill}
+                          onPress={() => setStep('menu')}
+                        >
+                          <Ionicons name="add" size={13} color={COLORS.primaryDark} />
+                          <Text style={styles.addMoreText}>Add More</Text>
+                        </TouchableOpacity>
                       </View>
 
-                      {/* Add Button */}
-                      <TouchableOpacity
-                        style={styles.addCatalogItemBtn}
-                        onPress={() => handleAddItemToOrder(it)}
-                        activeOpacity={0.8}
-                      >
-                        <Ionicons name="add" size={16} color={COLORS.textWhite} />
-                        <Text style={styles.addCatalogItemBtnText}>Add</Text>
-                      </TouchableOpacity>
+                      <View style={styles.cartList}>
+                        {cart.map((item, idx) => {
+                          const imageUri = resolveMediaUrl(item.image);
+                          const maxAllowed = Math.max(5, item.quantity);
+                          return (
+                            <View
+                              key={item.id}
+                              style={[
+                                styles.cartRow,
+                                idx < cart.length - 1 && styles.cartRowDivider,
+                              ]}
+                            >
+                              <View style={styles.cartThumbBox}>
+                                {imageUri ? (
+                                  <Image
+                                    source={{ uri: imageUri }}
+                                    style={styles.cartThumbImg}
+                                    resizeMode="cover"
+                                  />
+                                ) : (
+                                  <View style={styles.cartThumbFallback}>
+                                    <Ionicons name="gift" size={22} color={COLORS.primary} />
+                                  </View>
+                                )}
+                              </View>
+
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <View style={styles.cartNameRow}>
+                                  <Text style={styles.cartItemName} numberOfLines={1}>
+                                    {item.name}
+                                  </Text>
+                                  {item.variant ? (
+                                    <View style={styles.cartVariantPill}>
+                                      <Text style={styles.cartVariantText}>{item.variant}</Text>
+                                    </View>
+                                  ) : null}
+                                </View>
+                                <Text style={styles.cartItemPrice}>
+                                  ₹{item.price} each  •  ₹{item.price * item.quantity}
+                                </Text>
+                              </View>
+
+                              <View style={styles.cardStepper}>
+                                <TouchableOpacity
+                                  style={styles.cardStepBtn}
+                                  onPress={() => updateQuantity(item.id, -1)}
+                                >
+                                  <Ionicons name="remove" size={14} color={COLORS.primaryDark} />
+                                </TouchableOpacity>
+                                <Text style={styles.cardStepQty}>{item.quantity}</Text>
+                                <TouchableOpacity
+                                  style={[
+                                    styles.cardStepBtn,
+                                    item.quantity >= maxAllowed && { opacity: 0.35 },
+                                  ]}
+                                  disabled={item.quantity >= maxAllowed}
+                                  onPress={() =>
+                                    item.quantity < maxAllowed && updateQuantity(item.id, 1)
+                                  }
+                                >
+                                  <Ionicons name="add" size={14} color={COLORS.primaryDark} />
+                                </TouchableOpacity>
+                              </View>
+
+                              <TouchableOpacity
+                                style={styles.trashBtn}
+                                onPress={() => removeFromCart(item.id)}
+                              >
+                                <Ionicons name="trash-outline" size={16} color={COLORS.textLight} />
+                              </TouchableOpacity>
+                            </View>
+                          );
+                        })}
+                      </View>
                     </View>
-                  );
-                })}
+
+                    {/* Total Card */}
+                    <View style={styles.totalSummaryCard}>
+                      <Text style={styles.billTotalLabel}>Total</Text>
+                      <Text style={styles.billTotalVal}>₹{cartTotal}</Text>
+                    </View>
+                  </View>
+                )}
+              </ScrollView>
+
+              {/* Sticky Bottom Continue Bar matching webMenu CartPage */}
+              {cart.length > 0 && (
+                <View style={styles.stickyBottomFooter}>
+                  <TouchableOpacity
+                    style={styles.continueCtaBar}
+                    onPress={() => setStep('checkout')}
+                    activeOpacity={0.9}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.continueSubLabel}>NEXT: CUSTOMER & PICKUP DETAILS</Text>
+                      <Text style={styles.continueTitle}>
+                        {isEditing ? 'Review Details' : 'Place Order'} • ₹{cartTotal}{' '}
+                        <Text style={styles.continueCountMuted}>
+                          ({cartCount} {cartCount === 1 ? 'cake' : 'cakes'})
+                        </Text>
+                      </Text>
+                    </View>
+                    <View style={styles.continueWhitePill}>
+                      <Text style={styles.continueWhiteText}>Continue</Text>
+                      <Ionicons name="chevron-forward" size={15} color={COLORS.primary} />
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* STEP 3: CHECKOUT / ORDER DETAILS */}
+          {step === 'checkout' && (
+            <ScrollView
+              style={styles.scrollBody}
+              contentContainerStyle={styles.checkoutScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Compact 1-Line Order Summary */}
+              {cart.length > 0 ? (
+                <View style={styles.summaryStripCard}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.summaryStripText} numberOfLines={1}>
+                      <Text style={{ fontWeight: '800', color: COLORS.textPrimary }}>
+                        {cartCount} {cartCount === 1 ? 'item' : 'items'}:{' '}
+                      </Text>
+                      {cart.map((c) => `${c.quantity}x ${c.name}`).join(', ')}
+                    </Text>
+                  </View>
+                  <View style={styles.summaryStripRight}>
+                    <Text style={styles.summaryStripTotal}>₹{cartTotal}</Text>
+                    <TouchableOpacity onPress={() => setStep('cart')}>
+                      <Text style={styles.editItemsLink}>Edit</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.summaryStripCard}>
+                  <Text style={styles.summaryStripText}>Your cart is empty</Text>
+                  <TouchableOpacity onPress={() => setStep('menu')}>
+                    <Text style={styles.editItemsLink}>Browse Menu</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* Unified Single Stacked Input Card matching webMenu CheckoutPage */}
+              <View style={styles.stackedCard}>
+                <View style={styles.stackedTopStrip}>
+                  <Text style={styles.stackedTopStripText}>
+                    Freshly baked for pickup • Lavino Cake Studio
+                  </Text>
+                </View>
+
+                {/* Row 1: Name */}
+                <View style={[styles.stackedRow, styles.stackedDivider]}>
+                  <Ionicons name="person-outline" size={18} color={COLORS.textSecondary} />
+                  <View style={styles.stackedFieldCol}>
+                    <Text style={styles.stackedLabel}>Customer Name</Text>
+                    <TextInput
+                      style={styles.stackedInput}
+                      placeholder="Enter customer name"
+                      placeholderTextColor={COLORS.textLight}
+                      value={name}
+                      onChangeText={(val) => {
+                        setName(val);
+                        if (validationError) setValidationError(null);
+                      }}
+                    />
+                  </View>
+                </View>
+
+                {/* Row 2: Phone */}
+                <View style={[styles.stackedRow, styles.stackedDivider]}>
+                  <Ionicons name="call-outline" size={18} color={COLORS.textSecondary} />
+                  <View style={styles.stackedFieldCol}>
+                    <Text style={styles.stackedLabel}>Phone Number</Text>
+                    <View style={styles.phoneInputRow}>
+                      <Text style={styles.countryPrefix}>+91</Text>
+                      <TextInput
+                        style={styles.phoneField}
+                        placeholder="10-digit mobile number"
+                        placeholderTextColor={COLORS.textLight}
+                        keyboardType="number-pad"
+                        maxLength={10}
+                        value={phone}
+                        onChangeText={(val) => {
+                          setPhone(extract10Digits(val));
+                          if (validationError) setValidationError(null);
+                        }}
+                      />
+                    </View>
+                  </View>
+                  {phone.length === 10 && isValidIndianMobile(phone) && (
+                    <Ionicons name="checkmark" size={18} color={COLORS.success} />
+                  )}
+                </View>
+
+                {/* Row 3: Pickup Date & Time */}
+                <View style={[styles.stackedRow, styles.stackedDivider]}>
+                  <TouchableOpacity
+                    style={styles.pickupTapArea}
+                    onPress={() => handleModeSelect('schedule')}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="calendar-outline" size={18} color={COLORS.textSecondary} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.stackedLabel}>Pickup Date & Time</Text>
+                      <Text
+                        style={[
+                          styles.pickupValueText,
+                          !pickupActive && { color: COLORS.textLight, fontWeight: '500' },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {pickupActive ? pickupDisplay : 'Choose Now or Schedule'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  <View style={styles.modePillsRow}>
+                    <TouchableOpacity
+                      style={[styles.modePill, pickupMode === 'now' && styles.modePillActive]}
+                      onPress={() => handleModeSelect('now')}
+                    >
+                      <Text
+                        style={[
+                          styles.modePillText,
+                          pickupMode === 'now' && styles.modePillTextActive,
+                        ]}
+                      >
+                        Now
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.modePill, hasScheduledSlot && styles.modePillActive]}
+                      onPress={() => handleModeSelect('schedule')}
+                    >
+                      <Text
+                        style={[
+                          styles.modePillText,
+                          hasScheduledSlot && styles.modePillTextActive,
+                        ]}
+                      >
+                        Schedule
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                {/* Row 4: Writing on Cake */}
+                <View style={styles.stackedRow}>
+                  <Ionicons name="sparkles-outline" size={18} color={COLORS.textSecondary} />
+                  <View style={styles.stackedFieldCol}>
+                    <Text style={styles.stackedLabel}>Writing on Cake (Optional)</Text>
+                    <TextInput
+                      style={styles.stackedInput}
+                      placeholder="e.g. Happy Birthday..."
+                      placeholderTextColor={COLORS.textLight}
+                      value={notes}
+                      onChangeText={setNotes}
+                    />
+                  </View>
+                </View>
               </View>
-            </View>
-          </ScrollView>
 
-          {/* Footer with Summary and Action Buttons */}
-          <View style={styles.footer}>
-            <View style={styles.footerSummary}>
-              <Text style={styles.footerItemCount}>{totalItemCount} items selected</Text>
-              <Text style={styles.footerTotal}>Total: ₹{orderTotal}</Text>
-            </View>
+              {validationError && (
+                <View style={styles.errorBanner}>
+                  <Ionicons name="warning-outline" size={16} color={COLORS.danger} />
+                  <Text style={styles.errorBannerText}>{validationError}</Text>
+                </View>
+              )}
 
-            <View style={styles.footerActions}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={handleClose}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.submitBtn,
-                  selectedItems.length === 0 && styles.submitBtnDisabled,
-                ]}
-                onPress={handleSubmit}
-                disabled={selectedItems.length === 0}
-              >
-                <Ionicons name="checkmark-circle" size={18} color={COLORS.textWhite} />
-                <Text style={styles.submitBtnText}>Place Order (₹{orderTotal})</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+              {errorMessage && (
+                <View style={styles.errorBanner}>
+                  <Ionicons name="alert-circle-outline" size={16} color={COLORS.danger} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.errorBannerTitle}>Order Could Not Be Saved</Text>
+                    <Text style={styles.errorBannerText}>{errorMessage}</Text>
+                  </View>
+                </View>
+              )}
+
+              {/* Primary Pill CTA Button */}
+              {cart.length === 0 ? (
+                <TouchableOpacity
+                  style={styles.primaryPillBtn}
+                  onPress={() => setStep('menu')}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.primaryPillBtnText}>Browse Menu to Order</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.primaryPillBtn, isSubmitting && { opacity: 0.6 }]}
+                  onPress={handleSubmitOrder}
+                  disabled={isSubmitting}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.primaryPillBtnText}>
+                    {isSubmitting
+                      ? isEditing
+                        ? 'Saving Changes...'
+                        : 'Placing Order...'
+                      : isEditing
+                      ? `Save Order Changes • ₹${cartTotal}`
+                      : `Place Order • ₹${cartTotal}`}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </ScrollView>
+          )}
         </View>
       </View>
+
+      {/* Item Detail Modal */}
+      <OrderItemDetailModal
+        item={selectedDetailItem}
+        visible={Boolean(selectedDetailItem)}
+        onClose={() => setSelectedDetailItem(null)}
+        categories={categories}
+        cart={cart}
+        onSetItemQuantity={setItemQuantity}
+        onRemoveFromCart={removeFromCart}
+      />
+
+      {/* Calendar & Alarm Time Picker Modal */}
+      <BookingDateTimeModal
+        visible={dateTimeModalOpen}
+        initialDate={selectedDate}
+        initialTime={selectedTime}
+        onClose={() => setDateTimeModalOpen(false)}
+        onConfirm={handleModalConfirm}
+      />
     </Modal>
   );
 };
@@ -914,40 +1180,94 @@ export const CreateOrderModal = ({ visible, onClose }) => {
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(26, 16, 43, 0.52)',
     justifyContent: 'flex-end',
   },
   sheetContainer: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.background,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    maxHeight: '94%',
+    height: '93%',
+    overflow: 'hidden',
     ...SHADOWS.lg,
   },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 12,
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderLight,
+    ...SHADOWS.sm,
   },
-  headerTitleRow: {
+  headerLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  headerIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerLogoBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontFamily: FONTS.display,
+    fontSize: 17,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    letterSpacing: -0.2,
+  },
+  headerSubtitle: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: COLORS.textSecondary,
+    letterSpacing: 0.2,
+  },
+  headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
+  clearCartBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: COLORS.dangerLight,
   },
-  modalSubtitle: {
+  clearCartText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.danger,
+  },
+  headerPricePill: {
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+  },
+  headerPriceText: {
     fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 2,
+    fontWeight: '900',
+    color: COLORS.primaryDark,
   },
   closeBtn: {
     width: 32,
@@ -957,564 +1277,810 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  body: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  sectionCard: {
+  editStepBar: {
+    flexDirection: 'row',
     backgroundColor: COLORS.surface,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  editStepPill: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfaceAlt,
+    alignItems: 'center',
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: 14,
-    padding: 14,
+  },
+  editStepPillActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  editStepText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  editStepTextActive: {
+    color: COLORS.textWhite,
+    fontWeight: '800',
+  },
+  stepWrapper: {
+    flex: 1,
+    position: 'relative',
+  },
+  scrollBody: {
+    flex: 1,
+  },
+  menuScrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 8,
     marginBottom: 12,
     ...SHADOWS.sm,
   },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 10,
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  catScroll: {
+    marginBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderLight,
-    paddingBottom: 6,
+    paddingBottom: 10,
   },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+  catScrollContent: {
+    gap: 8,
   },
-  sectionSubtotal: {
+  catPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 18,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  catPillActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  catPillText: {
     fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.primaryDark,
-  },
-  row: {
-    flexDirection: 'row',
-    marginBottom: 8,
-  },
-  inputLabel: {
-    fontSize: 11,
     fontWeight: '700',
-    color: COLORS.textPrimary,
-    marginBottom: 4,
-    marginTop: 4,
+    color: COLORS.textSecondary,
   },
-  textInput: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: COLORS.textPrimary,
+  catPillTextActive: {
+    color: COLORS.textWhite,
   },
-  phoneInputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 10,
-    overflow: 'hidden',
+  sectionsList: {
+    gap: 20,
   },
-  countryCodeBadge: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 7,
-    paddingVertical: 8,
-    borderRightWidth: 1,
-    borderRightColor: COLORS.border,
+  categorySection: {
+    gap: 10,
   },
-  countryCodeText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.primaryDark,
-  },
-  phoneInput: {
-    flex: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: COLORS.textPrimary,
-    fontWeight: '600',
-  },
-  phoneErrorText: {
-    fontSize: 9,
-    color: COLORS.danger,
-    marginTop: 2,
-    fontWeight: '700',
-  },
-  noteInput: {
-    minHeight: 52,
-    textAlignVertical: 'top',
-  },
-  dateTimeContainer: {
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
-    marginBottom: 6,
-  },
-  dateTimeHeaderRow: {
+  sectionHeaderBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  todayDefaultBadge: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 8,
+  },
+  sectionHeaderLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  sectionIndexBadge: {
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
   },
-  todayDefaultText: {
-    fontSize: 9,
+  sectionIndexText: {
+    fontSize: 11,
     fontWeight: '800',
     color: COLORS.primaryDark,
   },
-  datePillRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 4,
-  },
-  datePill: {
+  sectionName: {
     flex: 1,
-    paddingVertical: 7,
-    borderRadius: 8,
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  datePillActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  datePillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-  },
-  datePillTextActive: {
-    color: COLORS.textWhite,
+    fontSize: 14,
     fontWeight: '800',
+    color: COLORS.textPrimary,
   },
-  subStepLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: COLORS.textLight,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 4,
-  },
-  upcomingDatesBox: {
-    marginTop: 6,
+  sectionCountBadge: {
     backgroundColor: COLORS.surface,
-    padding: 8,
-    borderRadius: 8,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 12,
   },
-  upcomingDatesTitle: {
+  sectionCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  sectionItemsCol: {
+    gap: 10,
+  },
+  menuCard: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    gap: 12,
+    ...SHADOWS.sm,
+  },
+  menuCardSoldOut: {
+    backgroundColor: COLORS.surfaceAlt,
+    opacity: 0.85,
+  },
+  menuThumbBox: {
+    width: 88,
+    height: 88,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    position: 'relative',
+  },
+  menuThumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  menuThumbFallback: {
+    flex: 1,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  soldOutOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(26, 16, 43, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  soldOutOverlayText: {
+    color: COLORS.textWhite,
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  menuCardBody: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'space-between',
+  },
+  menuCardMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  menuCardCat: {
     fontSize: 10,
     fontWeight: '700',
     color: COLORS.textSecondary,
-    marginBottom: 6,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
-  upcomingDatesScroll: {
+  offerPill: {
+    backgroundColor: COLORS.danger,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  offerPillText: {
+    color: COLORS.textWhite,
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  menuCardTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    lineHeight: 18,
+  },
+  menuCardDesc: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  variantChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 6,
+  },
+  sizeLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.textLight,
+    letterSpacing: 0.4,
+  },
+  variantChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  variantChipActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  variantChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  variantChipTextActive: {
+    color: COLORS.textWhite,
+  },
+  menuCardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+  },
+  priceGroup: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
     gap: 6,
   },
-  upcomingDateChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    minWidth: 64,
+  menuCardPrice: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
   },
-  upcomingDateChipActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  upcomingDateWeekday: {
-    fontSize: 9,
-    fontWeight: '700',
+  menuCardOrigPrice: {
+    fontSize: 12,
     color: COLORS.textLight,
-    textTransform: 'uppercase',
+    textDecorationLine: 'line-through',
   },
-  upcomingDateText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    marginTop: 1,
-  },
-  upcomingDateTextActive: {
-    color: COLORS.textWhite,
-  },
-  timeModeRow: {
+  addBtn: {
     flexDirection: 'row',
-    gap: 8,
-  },
-  timeModeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  timeModeBtnActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  timeModeBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  timeModeBtnTextActive: {
-    color: COLORS.textWhite,
-    fontWeight: '800',
-  },
-  alarmTimeCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 10,
-    gap: 8,
-  },
-  steppersRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  timeWheelCol: {
     alignItems: 'center',
     gap: 3,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    ...SHADOWS.sm,
   },
-  wheelLabel: {
-    fontSize: 9,
+  addBtnText: {
+    fontSize: 11,
     fontWeight: '800',
-    color: COLORS.textLight,
-    textTransform: 'uppercase',
+    color: COLORS.textWhite,
   },
-  unitStepper: {
+  cardStepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceAlt,
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.primaryBorder,
     borderRadius: 8,
-    overflow: 'hidden',
   },
-  unitBtn: {
+  cardStepBtn: {
     width: 28,
     height: 28,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  unitValue: {
-    fontSize: 14,
-    fontWeight: '900',
+  cardStepQty: {
+    width: 24,
+    textAlign: 'center',
+    fontSize: 12,
+    fontWeight: '800',
     color: COLORS.primaryDark,
-    paddingHorizontal: 8,
   },
-  timeColon: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: COLORS.primary,
-    marginTop: 12,
+  floatingBarWrap: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: Platform.OS === 'ios' ? 20 : 14,
   },
-  periodToggleBtn: {
-    height: 28,
-    paddingHorizontal: 12,
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FCD34D',
-    borderRadius: 8,
+  floatingCartBar: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 16,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    ...SHADOWS.lg,
+  },
+  floatingCartLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  floatingBagIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  periodText: {
-    fontSize: 12,
+  floatingMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  floatingCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primaryBorder,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  floatingDot: {
+    color: COLORS.primaryBorderStrong,
+  },
+  floatingTotalText: {
+    fontSize: 15,
     fontWeight: '900',
+    color: COLORS.textWhite,
+  },
+  floatingSummaryText: {
+    fontSize: 11,
+    color: COLORS.primaryLight,
+    marginTop: 1,
+  },
+  viewCartPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  viewCartPillText: {
+    fontSize: 12,
+    fontWeight: '800',
     color: COLORS.primaryDark,
   },
-  quickTimeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    justifyContent: 'center',
-    marginTop: 2,
+  emptyCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    padding: 28,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    marginTop: 12,
+    ...SHADOWS.sm,
   },
-  quickTimeChip: {
-    paddingHorizontal: 7,
+  emptyIconBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 18,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  emptySubtitle: {
+    fontSize: 12,
+    color: COLORS.textLight,
+    textAlign: 'center',
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  exploreMenuBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 12,
+    marginTop: 16,
+  },
+  exploreMenuBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.textWhite,
+  },
+  cartScrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  cartCardsStack: {
+    gap: 14,
+  },
+  whiteCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    ...SHADOWS.sm,
+  },
+  cartCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+    marginBottom: 6,
+  },
+  cartCardHeading: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.textSecondary,
+    letterSpacing: 0.6,
+  },
+  addMorePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 12,
+  },
+  addMoreText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  cartList: {},
+  cartRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    gap: 10,
+  },
+  cartRowDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  cartThumbBox: {
+    width: 50,
+    height: 50,
+    borderRadius: 10,
+    overflow: 'hidden',
     backgroundColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
   },
-  quickTimeChipActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
+  cartThumbImg: {
+    width: '100%',
+    height: '100%',
   },
-  quickTimeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-  },
-  quickTimeTextActive: {
-    color: COLORS.textWhite,
-    fontWeight: '800',
-  },
-  emptyBasketBox: {
-    paddingVertical: 18,
+  cartThumbFallback: {
+    flex: 1,
+    backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
   },
-  emptyBasketText: {
-    fontSize: 11,
-    color: COLORS.textLight,
-    fontStyle: 'italic',
-    textAlign: 'center',
-  },
-  basketList: {
-    gap: 8,
-  },
-  basketItemRow: {
+  cartNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 10,
-    padding: 8,
-    gap: 8,
+    gap: 6,
+    flexWrap: 'wrap',
   },
-  basketItemName: {
+  cartItemName: {
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
-  basketVariantBadge: {
-    backgroundColor: '#FEF3C7',
+  cartVariantPill: {
+    backgroundColor: COLORS.primaryLight,
     borderWidth: 1,
-    borderColor: '#FCD34D',
-    paddingHorizontal: 5,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 6,
     paddingVertical: 1,
-    borderRadius: 4,
+    borderRadius: 5,
   },
-  basketVariantText: {
-    fontSize: 9,
+  cartVariantText: {
+    fontSize: 10,
     fontWeight: '800',
     color: COLORS.primaryDark,
   },
-  basketItemPrice: {
+  cartItemPrice: {
     fontSize: 11,
     fontWeight: '600',
-    color: COLORS.textSecondary,
+    color: COLORS.primaryDark,
     marginTop: 2,
   },
-  stepperContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  stepperBtn: {
-    width: 26,
-    height: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperQty: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.primaryDark,
-    paddingHorizontal: 6,
-  },
-  removeLineBtn: {
+  trashBtn: {
     padding: 6,
   },
-  catalogSearchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    gap: 6,
-    marginBottom: 8,
-  },
-  catalogSearchInput: {
-    flex: 1,
-    fontSize: 12,
-    color: COLORS.textPrimary,
-  },
-  catScroll: {
-    marginBottom: 8,
-  },
-  catFilterPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 14,
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  catFilterPillActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  catFilterText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  catFilterTextActive: {
-    color: COLORS.textWhite,
-    fontWeight: '800',
-  },
-  catalogItemsList: {
-    gap: 8,
-  },
-  catalogCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 10,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    gap: 8,
-  },
-  catalogItemName: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  catalogItemPrice: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.primaryDark,
-    marginTop: 2,
-  },
-  variantChipsGroup: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 4,
-    marginTop: 6,
-  },
-  variantChipBtn: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  variantChipBtnActive: {
-    backgroundColor: '#FEF3C7',
-    borderColor: '#F59E0B',
-  },
-  variantChipBtnText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  variantChipBtnTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: '800',
-  },
-  addCatalogItemBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primary,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    gap: 3,
-  },
-  addCatalogItemBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.textWhite,
-  },
-  footer: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    backgroundColor: COLORS.surface,
-  },
-  footerSummary: {
+  totalSummaryCard: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
   },
-  footerItemCount: {
-    fontSize: 12,
+  billTotalLabel: {
+    fontSize: 14,
     fontWeight: '600',
     color: COLORS.textSecondary,
+    letterSpacing: 0.3,
   },
-  footerTotal: {
-    fontSize: 16,
+  billTotalVal: {
+    fontFamily: FONTS.display,
+    fontSize: 22,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+    fontVariant: ['tabular-nums'],
+  },
+  stickyBottomFooter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    paddingBottom: Platform.OS === 'ios' ? 22 : 12,
+    ...SHADOWS.md,
+  },
+  continueCtaBar: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 16,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    ...SHADOWS.md,
+  },
+  continueSubLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.primaryBorder,
+    letterSpacing: 0.5,
+  },
+  continueTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: COLORS.textWhite,
+    marginTop: 1,
+  },
+  continueCountMuted: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: COLORS.primaryLight,
+  },
+  continueWhitePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  continueWhiteText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+  },
+  checkoutScrollContent: {
+    padding: 16,
+    paddingBottom: 40,
+    gap: 14,
+  },
+  summaryStripCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    ...SHADOWS.sm,
+  },
+  summaryStripText: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    fontWeight: '500',
+  },
+  summaryStripRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  summaryStripTotal: {
+    fontSize: 13,
     fontWeight: '900',
     color: COLORS.primaryDark,
   },
-  footerActions: {
-    flexDirection: 'row',
-    gap: 10,
+  editItemsLink: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.primary,
+    textDecorationLine: 'underline',
   },
-  cancelBtn: {
-    flex: 0.35,
+  stackedCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: 'hidden',
+    ...SHADOWS.sm,
+  },
+  stackedTopStrip: {
+    backgroundColor: COLORS.primary,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: 10,
-    backgroundColor: COLORS.surfaceAlt,
   },
-  cancelBtnText: {
-    fontSize: 13,
+  stackedTopStripText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textWhite,
+    letterSpacing: 0.2,
+  },
+  stackedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  stackedDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  stackedFieldCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  stackedLabel: {
+    fontSize: 11,
     fontWeight: '700',
     color: COLORS.textSecondary,
+    marginBottom: 2,
   },
-  submitBtn: {
+  stackedInput: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    paddingVertical: 2,
+  },
+  phoneInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  countryPrefix: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+    marginRight: 6,
+  },
+  phoneField: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    paddingVertical: 2,
+  },
+  pickupTapArea: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: 10,
-    backgroundColor: COLORS.primary,
+    gap: 12,
+    minWidth: 0,
+  },
+  pickupValueText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  modePillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
+  },
+  modePill: {
+    backgroundColor: COLORS.primaryLight,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+  },
+  modePillActive: {
+    backgroundColor: COLORS.primary,
     ...SHADOWS.sm,
   },
-  submitBtnDisabled: {
-    opacity: 0.5,
+  modePillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
   },
-  submitBtnText: {
-    fontSize: 13,
+  modePillTextActive: {
+    color: COLORS.textWhite,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.dangerLight,
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  errorBannerTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.danger,
+  },
+  errorBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.danger,
+    flex: 1,
+  },
+  primaryPillBtn: {
+    backgroundColor: COLORS.primary,
+    paddingVertical: 15,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SHADOWS.md,
+  },
+  primaryPillBtnText: {
+    fontSize: 14,
     fontWeight: '800',
     color: COLORS.textWhite,
   },

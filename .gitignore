@@ -56,3 +56,6 @@ credentials.json
 secrets.txt
 backend/uploads/
 uploads/
+
+# Python virtual environments
+.venv/
