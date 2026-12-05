@@ -1,0 +1,18 @@
+{
+  "cli": {
+    "appVersionSource": "local"
+  },
+  "build": {
+    "staff-apk": {
+      "distribution": "internal",
+      "environment": "production",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://backendlav.atomics.design/api",
+        "EXPO_PUBLIC_BASE_URL": "https://backendlav.atomics.design"
+      }
+    }
+  }
+}

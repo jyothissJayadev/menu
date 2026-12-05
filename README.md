@@ -45,6 +45,31 @@ Provisioning invalidates previous sessions. The Expo app stores a refresh token
 in SecureStore and renews access automatically for up to 90 days from sign-in.
 Sign-out clears the saved session and revokes it on the server when reachable.
 
+### Android staff APK
+
+The production API base URL is `https://backendlav.atomics.design/api`.
+Expo embeds the URL in the app at build time. The `staff-apk` profile in
+`menuApp/eas.json` sets the production URL, while `menuApp/.env` can keep
+a local URL for development.
+
+Run from `menuApp/`:
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest init
+npx eas-cli@latest build --platform android --profile staff-apk
+```
+
+Use `init` the first time to link this app to the correct Expo account
+and EAS project. If EAS asks about signing a new app, let it create and
+manage the Android keystore. Once the build succeeds, open the EAS build
+link on the Android phone, download the APK, and open it to install.
+Android may prompt you to allow app installs from the browser used to
+download it. For a later update, increase `expo.android.versionCode` in
+`menuApp/app.json`, keep the package ID and EAS signing key, and run the
+same build command. Open the new APK and choose **Update** to install it
+over the existing app.
+
 ### Client endpoints
 
 The web menu browses `GET /api/menu`, places orders at `POST /api/orders`, and
@@ -80,7 +105,13 @@ Both enrollment endpoints require the staff bearer token from
 
 In the staff app, open **Cake Menu → Cake recognition** to create a
 profile or reopen an existing one. Use **Choose photos** to select multiple
-references, review the previews, and upload them to the selected cake.
+references and choose **Mask and upload**. A photo with one detected cake
+is masked before saving. If no cake or several cakes are detected, use
+**Review photo** to select the correct mask or crop it manually. When
+staff upload a device photo for a menu item, the upload also prepares its
+recognition mask. The linked recognition setup shows the prepared masks
+after the menu entry is saved. For a new profile, confirm the price per kg
+and choose **Create profile and save photos**.
 The app uses
 `GET /api/admin/cakes` to load profiles and reference photo counts.
 
@@ -107,10 +138,12 @@ The app uses
    }
    ```
 
+   Uploads automatically mask a single detected cake before saving. Use
+   `?prepared=true` when submitting a mask or crop already reviewed by staff.
    Each upload adds one reference to the cake, up to 10. HTTP 201 returns
    `cake_id`, `image_id`, `object_key`, and `embedding_dim`. Repeating an
    upload with identical file bytes returns the existing reference with
-   HTTP 200. The original lives in R2 and MongoDB stores the embedding
+   HTTP 200. The prepared reference lives in R2 and MongoDB stores the embedding
    inside the cake document.
 
 #### Standalone embedding test

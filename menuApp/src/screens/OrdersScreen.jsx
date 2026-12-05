@@ -175,7 +175,6 @@ export const OrdersScreen = () => {
           <OrderCard
             order={item}
             onPress={() => setSelectedOrder(item)}
-            onEdit={openEditOrderModal}
           />
         )}
         contentContainerStyle={styles.listContent}

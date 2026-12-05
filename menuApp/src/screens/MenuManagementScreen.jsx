@@ -148,20 +148,6 @@ export const MenuManagementScreen = () => {
         subtitle="Manage categories, item order & web menu availability"
       />
 
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityLabel="Cake recognition"
-        style={styles.recognitionButton}
-        onPress={() => setRecognitionTarget({})}
-      >
-        <Ionicons name="scan-outline" size={22} color={COLORS.primary} />
-        <View style={styles.recognitionCopy}>
-          <Text style={styles.recognitionTitle}>Cake recognition</Text>
-          <Text style={styles.recognitionSubtitle}>Create cake profiles and add reference photos</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={17} color={COLORS.primary} />
-      </TouchableOpacity>
-
       {/* Top Search & Action Bar */}
       <View style={styles.topBar}>
         <View style={styles.searchBar}>
@@ -561,27 +547,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
-  recognitionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginHorizontal: 16,
-    marginTop: 12,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    backgroundColor: COLORS.surface,
-    ...SHADOWS.sm,
-  },
-  recognitionCopy: { flex: 1, gap: 2 },
-  recognitionTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-    letterSpacing: -0.1,
-  },
-  recognitionSubtitle: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '500' },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',

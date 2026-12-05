@@ -7,6 +7,7 @@ import { useServerStatus } from "../context/ServerStatusContext";
 import { AppHeader } from "../components/AppHeader";
 import { ItemDetailModal } from "../components/ItemDetailModal";
 import { CakeSearchModal } from "../components/CakeSearchModal";
+import { LavinoLoadingScreen } from "../components/LavinoLoadingScreen";
 
 const MenuItemCard = ({ item, categoryName, onAdd, cart, updateQuantity, onOpenDetail }) => {
   const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
@@ -222,6 +223,10 @@ export const MenuPage = () => {
       .filter((sec) => sec.items.length > 0);
   }, [categories, menuItems, selectedCat, searchTerm]);
 
+  if (loading && menuItems.length === 0) {
+    return <LavinoLoadingScreen subtitle="LOADING CAKE MENU" />;
+  }
+
   return (
     <div
       className={`min-h-screen bg-canvas text-foreground transition-all ${
@@ -304,13 +309,7 @@ export const MenuPage = () => {
         </div>
 
         {/* Section-Wise Menu Items by Category */}
-        {loading && menuItems.length === 0 ? (
-          <div className="bg-white rounded-3xl p-12 text-center border border-divider-light shadow-[0_1px_3px_rgba(26,16,43,0.05)] my-6">
-            <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <h3 className="font-extrabold text-base text-foreground">Loading Cake Menu...</h3>
-            <p className="text-xs text-muted mt-1">Fetching freshly baked items from kitchen</p>
-          </div>
-        ) : !loading && isConnected === false && menuItems.length === 0 ? (
+        {!loading && isConnected === false && menuItems.length === 0 ? (
           <div className="bg-white rounded-3xl p-10 text-center border border-danger-light shadow-[0_1px_3px_rgba(26,16,43,0.05)] my-6">
             <div className="w-14 h-14 rounded-2xl bg-danger-light text-danger flex items-center justify-center mx-auto mb-3">
               <WifiOff className="w-7 h-7" />

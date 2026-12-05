@@ -1,10 +1,15 @@
 {
   "expo": {
-    "name": "menuApp",
+    "name": "Lavino",
     "slug": "menuApp",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#3E0F8D"
+    },
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
@@ -15,13 +20,21 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+      },
+      "package": "design.atomics.lavino.staff",
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-secure-store"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "e8cb8547-d6b2-4f7f-b38e-302bd15f4cfe"
+      }
+    },
+    "owner": "jyothiss"
   }
 }

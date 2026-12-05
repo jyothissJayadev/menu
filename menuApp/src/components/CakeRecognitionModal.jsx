@@ -44,17 +44,20 @@ function Action({ label, icon, onPress, disabled, secondary, selected }) {
   );
 }
 
-export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null }) {
+export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null, initialPhotos, initialMenuItem }) {
+  const startingItem = initialMenuItem ?? menuItems.find((item) => item._id === initialCakeId);
+  const kiloPrice = startingItem?.variants?.find(({ weight }) => /^1(?:\.0+)?\s*kg$/i.test(weight.trim()))?.price;
   const [catalogue, setCatalogue] = useState(null);
   const [selectedId, setSelectedId] = useState(initialCakeId);
   const [showMenuPhotos, setShowMenuPhotos] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [creatingProfile, setCreating] = useState(false);
   const [searching, setSearching] = useState(false);
   const [editingReference, setEditingReference] = useState(null);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [price, setPrice] = useState('');
-  const [photos, setPhotos] = useState([]);
+  const [name, setName] = useState(startingItem?.name ?? '');
+  const [description, setDescription] = useState(startingItem?.description ?? '');
+  const [price, setPrice] = useState(kiloPrice ? String(kiloPrice) : '');
+  const [photos, setPhotos] = useState(() => initialPhotos?.map(({ uri }) => uri) ?? []);
+  const menuUploads = new Map(initialPhotos?.map((photo) => [photo.uri, photo]));
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -62,9 +65,11 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const preparedBodies = useRef(new Map());
   const selected = catalogue?.cakes.find((cake) => cake.id === selectedId);
+  const creating = creatingProfile || Boolean(catalogue && selectedId === initialCakeId && !selected && photos.length);
   const photoCount = selected?.image_ids.length ?? 0;
-  const menuItem = selected && menuItems.find((item) => item._id === selected.id);
-  const menuPhotos = menuItem?.imageUrls?.length ? menuItem.imageUrls : [menuItem?.image].filter(Boolean);
+  const menuItem = selected && (menuItems.find((item) => item._id === selected.id)
+    ?? (startingItem?._id === selected.id ? startingItem : null));
+  const menuPhotos = menuItem?.referenceImageUrls ?? menuItem?.imageUrls ?? [menuItem?.image].filter(Boolean);
 
   useEffect(() => {
     let active = true;
@@ -146,13 +151,18 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
         name: name.trim(),
         description: description.trim(),
         price_per_kg_paise: paise,
+        ...(selectedId === initialCakeId && initialCakeId ? { menu_item_id: initialCakeId } : {}),
       });
-      setCatalogue((current) => ({ ...current, cakes: [{ ...cake, image_ids: [] }, ...current.cakes] }));
+      const profile = { ...cake, image_ids: cake.image_ids ?? [] };
+      setCatalogue((current) => current && ({
+        ...current, cakes: [profile, ...current.cakes.filter(({ id }) => id !== profile.id)],
+      }));
       setCreating(false);
       setSelectedId(cake.id);
       setName('');
       setDescription('');
       setPrice('');
+      if (photos.length) await saveQueuedPhotos(profile);
     });
   }
 
@@ -183,41 +193,55 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
   }
 
   function uploadPhotos() {
-    run('Uploading reference photos…', async () => {
-      const knownIds = new Set(selected.image_ids);
-      let failures = 0;
-      let failureMessage = '';
-      for (const [index, uri] of photos.entries()) {
-        setBusy(`Uploading photo ${index + 1} of ${photos.length}…`);
-        try {
-          if (!preparedBodies.current.has(uri)) {
-            preparedBodies.current.set(uri, await prepareImageUpload(uri));
-          }
-          const { image_id: imageId } = await uploadCakeReference(selected.id, preparedBodies.current.get(uri));
-          knownIds.add(imageId);
-          setCatalogue((current) => ({
-            ...current,
-            cakes: current.cakes.map((cake) => (
-              cake.id === selected.id && !cake.image_ids.includes(imageId)
-                ? { ...cake, image_ids: [...cake.image_ids, imageId] }
-                : cake
-            )),
-          }));
-          removePhoto(uri);
-        } catch (err) {
-          failures += 1;
-          failureMessage ||= err.message || 'Try uploading again.';
-          if (!err.status || err.status === 401 || err.status === 403 || err.status === 409 || err.status >= 500) {
-            failures += photos.length - index - 1;
-            break;
-          }
+    run('Masking and uploading reference photos…', () => saveQueuedPhotos(selected));
+  }
+
+  async function saveQueuedPhotos(profile) {
+    const knownIds = new Set(profile.image_ids);
+    let failures = 0;
+    let failureMessage = '';
+    for (const [index, uri] of photos.entries()) {
+      setBusy(`Masking and saving photo ${index + 1} of ${photos.length}…`);
+      try {
+        const menuUpload = menuUploads.get(uri);
+        const masks = menuUpload?.segmentation?.cakes;
+        if (menuUpload && masks?.length !== 1) {
+          const message = masks?.length
+            ? 'More than one cake was outlined. Review the photo and select the correct cake.'
+            : menuUpload.maskError || 'No cake outline found. Review the photo and use a manual crop.';
+          throw Object.assign(new Error(message), { status: 422 });
+        }
+        if (!preparedBodies.current.has(uri)) {
+          preparedBodies.current.set(uri, menuUpload
+            ? JSON.stringify({ imageBase64: masks[0].crop })
+            : await prepareImageUpload(uri));
+        }
+        const { image_id: imageId } = await uploadCakeReference(
+          profile.id, preparedBodies.current.get(uri), Boolean(menuUpload), menuUpload?.url,
+        );
+        knownIds.add(imageId);
+        setCatalogue((current) => ({
+          ...current,
+          cakes: current.cakes.map((cake) => (
+            cake.id === profile.id && !cake.image_ids.includes(imageId)
+              ? { ...cake, image_ids: [...cake.image_ids, imageId] }
+              : cake
+          )),
+        }));
+        removePhoto(uri);
+      } catch (err) {
+        failures += 1;
+        failureMessage ||= err.message || 'Try uploading again.';
+        if (!err.status || err.status === 401 || err.status === 403 || err.status === 409 || err.status >= 500) {
+          failures += photos.length - index - 1;
+          break;
         }
       }
-      const saved = knownIds.size - photoCount;
-      if (saved) setNotice(`${saved} reference ${saved === 1 ? 'photo' : 'photos'} saved.`);
-      else if (!failures) setNotice('The selected photos were already saved.');
-      if (failures) setError(`${failures} ${failures === 1 ? 'photo is' : 'photos are'} still queued. ${failureMessage}`);
-    });
+    }
+    const saved = knownIds.size - profile.image_ids.length;
+    if (saved) setNotice(`${saved} reference ${saved === 1 ? 'photo' : 'photos'} saved.`);
+    else if (!failures) setNotice('The selected photos were already saved.');
+    if (failures) setError(`${failures} ${failures === 1 ? 'photo is' : 'photos are'} still queued. ${failureMessage}`);
   }
 
   async function saveReference(body) {
@@ -226,7 +250,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
       if (editingReference.imageId) {
         await replaceCakeReference(selectedId, editingReference.imageId, body);
       } else {
-        const { image_id: imageId } = await uploadCakeReference(selectedId, body);
+        const { image_id: imageId } = await uploadCakeReference(selectedId, body, true, menuUploads.get(editingReference.uri)?.url);
         setCatalogue((current) => ({
           ...current,
           cakes: current.cakes.map((cake) => (
@@ -236,6 +260,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
           )),
         }));
       }
+      if (editingReference.uri) removePhoto(editingReference.uri);
       setPreviews(null);
       setPreviewAttempt((current) => current + 1);
       setError('');
@@ -271,7 +296,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
         <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             {editingReference ? (
-              <CakePhotoSearch onSave={saveReference} saving={Boolean(busy)} />
+              <CakePhotoSearch onSave={saveReference} saving={Boolean(busy)} initialPhotoUri={editingReference.uri} initialSegmentation={editingReference.segmentation} />
             ) : searching ? (
               <CakePhotoSearch />
             ) : creating ? (
@@ -282,7 +307,26 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
                 <TextInput accessibilityLabel="Description" style={[styles.input, styles.multiline]} value={description} onChangeText={setDescription} maxLength={2000} editable={!busy} multiline />
                 <Text style={styles.label}>Price per kg (₹)</Text>
                 <TextInput accessibilityLabel="Price per kg in rupees" style={styles.input} value={price} onChangeText={setPrice} keyboardType="decimal-pad" maxLength={18} editable={!busy} />
-                <Action label="Create cake profile" onPress={saveCake} disabled={Boolean(busy)} />
+                {photos.length > 0 && (
+                  <>
+                    <View style={styles.row}>
+                      {photos.map((uri, index) => {
+                        const masks = menuUploads.get(uri)?.segmentation?.cakes;
+                        const cropUri = masks?.length === 1 ? `data:image/jpeg;base64,${masks[0].crop}` : null;
+                        return (
+                          <View key={uri} style={styles.savedTile}>
+                            <View style={styles.previewTile}>
+                              <Image source={{ uri: cropUri ?? uri }} style={styles.preview} resizeMode="contain" accessibilityLabel={`Photo ${index + 1}: ${cropUri ? 'mask ready' : 'needs review'}`} />
+                            </View>
+                            <Text style={styles.copy}>{cropUri ? 'Mask ready' : 'Needs review'}</Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                    <Text style={styles.copy}>Confirm the price per kg to save the prepared photos for recognition.</Text>
+                  </>
+                )}
+                <Action label={photos.length ? 'Create profile and save photos' : 'Create cake profile'} onPress={saveCake} disabled={Boolean(busy) || !catalogue} />
               </View>
             ) : selected ? (
               <>
@@ -292,7 +336,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
                 </View>
                 {menuPhotos.length > 0 && (
                   <View style={styles.row}>
-                    <Action label="Original menu photos" secondary={!showMenuPhotos} selected={showMenuPhotos} disabled={Boolean(busy)} onPress={() => setShowMenuPhotos(true)} />
+                    <Action label="Original photos" secondary={!showMenuPhotos} selected={showMenuPhotos} disabled={Boolean(busy)} onPress={() => setShowMenuPhotos(true)} />
                     <Action label="Masked & cropped" secondary={showMenuPhotos} selected={!showMenuPhotos} disabled={Boolean(busy)} onPress={() => setShowMenuPhotos(false)} />
                   </View>
                 )}
@@ -305,7 +349,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
                             source={{ uri: resolveMediaUrl(url) }}
                             style={styles.preview}
                             resizeMode="contain"
-                            accessibilityLabel={`Original menu photo ${index + 1}`}
+                            accessibilityLabel={`Original photo ${index + 1}`}
                           />
                         </View>
                       ))}
@@ -318,7 +362,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
                       <Text style={styles.label}>{photoCount} / {maximum}</Text>
                     </View>
                     {photoCount > 0 ? (
-                      <Text style={styles.copy}>Saved references can include automatic masks, manual crops, and original uploads.</Text>
+                      <Text style={styles.copy}>New references are masked automatically. Review a photo to choose a cake or crop it manually.</Text>
                     ) : (
                       <Text style={styles.copy}>No recognition photos saved yet.</Text>
                     )}
@@ -330,7 +374,9 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
                         {!savedPreviews && <ActivityIndicator color={COLORS.primary} accessibilityLabel="Loading saved photos" />}
                         <View style={styles.row}>
                           {selected.image_ids.map((imageId, index) => {
-                            const url = savedPreviews?.images.find((image) => image.image_id === imageId)?.url;
+                            const preview = savedPreviews?.images.find((image) => image.image_id === imageId);
+                            const url = preview?.url;
+                            const menuIndex = menuPhotos.indexOf(preview?.source_photo_url);
                             return (
                               <View key={imageId} style={styles.savedTile}>
                                 <View style={styles.previewTile}>
@@ -352,6 +398,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
                                     />
                                   )}
                                 </View>
+                                {!!preview && <Text style={styles.copy}>{menuIndex >= 0 ? `Menu photo ${menuIndex + 1}` : 'Reference only'}</Text>}
                                 <Action label={`Replace photo ${index + 1}`} secondary disabled={Boolean(busy)} onPress={() => setEditingReference({ imageId })} />
                               </View>
                             );
@@ -382,22 +429,29 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
                     {photos.length > 0 && (
                       <>
                         <View style={styles.row}>
-                          {photos.map((uri, index) => (
-                            <View key={uri} style={styles.previewTile}>
-                              <Image source={{ uri }} style={styles.preview} resizeMode="cover" accessibilityLabel={`Selected photo ${index + 1}`} />
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Remove photo ${index + 1}`}
-                                disabled={Boolean(busy)}
-                                onPress={() => removePhoto(uri)}
-                                style={styles.removePhoto}
-                              >
-                                <Ionicons name="close" size={20} color={COLORS.primary} />
-                              </Pressable>
-                            </View>
-                          ))}
+                          {photos.map((uri, index) => {
+                            const masks = menuUploads.get(uri)?.segmentation?.cakes;
+                            const previewUri = masks?.length === 1 ? `data:image/jpeg;base64,${masks[0].crop}` : uri;
+                            return (
+                              <View key={uri} style={styles.savedTile}>
+                                <View style={styles.previewTile}>
+                                  <Image source={{ uri: previewUri }} style={styles.preview} resizeMode="contain" accessibilityLabel={`Selected photo ${index + 1}`} />
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Remove photo ${index + 1}`}
+                                    disabled={Boolean(busy)}
+                                    onPress={() => removePhoto(uri)}
+                                    style={styles.removePhoto}
+                                  >
+                                    <Ionicons name="close" size={20} color={COLORS.primary} />
+                                  </Pressable>
+                                </View>
+                                <Action label={`Review photo ${index + 1}`} secondary disabled={Boolean(busy)} onPress={() => setEditingReference({ uri, segmentation: menuUploads.get(uri)?.segmentation })} />
+                              </View>
+                            );
+                          })}
                         </View>
-                        <Action label={`Upload ${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}`} icon="cloud-upload-outline" onPress={uploadPhotos} disabled={Boolean(busy) || atLimit} />
+                        <Action label={`Mask and upload ${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}`} icon="cloud-upload-outline" onPress={uploadPhotos} disabled={Boolean(busy) || atLimit} />
                       </>
                     )}
                   </View>
@@ -406,6 +460,7 @@ export function CakeRecognitionModal({ onClose, menuItems, initialCakeId = null 
             ) : catalogue && selectedId ? (
               <View style={styles.card}>
                 <Text style={styles.copy}>No recognition profile is linked to this menu cake.</Text>
+                {startingItem && <Action label="Set up recognition for this cake" onPress={() => setCreating(true)} />}
                 <Action label="View recognition profiles" onPress={() => setSelectedId(null)} />
               </View>
             ) : catalogue ? (

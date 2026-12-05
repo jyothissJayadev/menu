@@ -7,6 +7,7 @@ from ..middleware.auth import staff_account
 router = APIRouter(prefix="/api")
 
 router.add_api_route("/menu", menu.get_menu, methods=["GET"])
+router.add_api_route("/menu/staff", menu.get_staff_menu, methods=["GET"], dependencies=[Depends(staff_account)])
 router.add_api_route("/menu/identify", identify.public_identify, methods=["POST"], dependencies=[Depends(identify.public_search_slot)])
 router.add_api_route(
     "/menu/identify/segment", identify.public_segment, methods=["POST"],

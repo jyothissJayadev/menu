@@ -53,15 +53,31 @@ function Button({ label, onPress, icon, primary = false, disabled = false }) {
   );
 }
 
-/** @param {{ onSave?: (body: FormData | string) => Promise<void>, saving?: boolean }} props */
-export function CakePhotoSearch({ onSave, saving = false }) {
+async function prepareSourcePhoto(uri) {
+  const image = await ImageManipulator.manipulate(uri, { maxWidth: 1600, maxHeight: 1600 }).renderAsync();
+  if (Math.min(image.width, image.height) < MIN_CROP_EDGE) {
+    throw new Error('Choose a larger photo. Both sides must be at least 160 pixels.');
+  }
+  return image.saveAsync({ format: SaveFormat.JPEG, compress: 0.9, base64: Platform.OS !== 'web' });
+}
+
+async function findPhotoMasks(source) {
+  const data = await segmentCakePhoto(await imageUploadBody(source));
+  if (!data.cakes.length) {
+    throw new Error('No cakes were detected. Adjust the crop or try another photo.');
+  }
+  return data;
+}
+
+/** @param {{ onSave?: (body: FormData | string) => Promise<void>, saving?: boolean, initialPhotoUri?: string, initialSegmentation?: { preview: string, cakes: { id: number, center: number[], color: string, crop: string }[] } }} props */
+export function CakePhotoSearch({ onSave, saving = false, initialPhotoUri, initialSegmentation }) {
   const { width: windowWidth } = useWindowDimensions();
   const [source, setSource] = useState(null);
   const [crop, setCrop] = useState(null);
   const [center, setCenter] = useState(CENTERED);
   const [scale, setScale] = useState(0.84);
   const [result, setResult] = useState(null);
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState(initialPhotoUri ? 'Finding cake outlines…' : '');
   const [error, setError] = useState('');
   const [segmentation, setSegmentation] = useState(null);
   const [selectedMask, setSelectedMask] = useState(null);
@@ -77,6 +93,28 @@ export function CakePhotoSearch({ onSave, saving = false }) {
   const rect = source ? cropRect(source, center, scale) : null;
   const minScale = source ? Math.max(0.2, MIN_CROP_EDGE / Math.min(source.width, source.height)) : 0.2;
 
+  useEffect(() => {
+    if (!initialPhotoUri) return;
+    let active = true;
+    prepareSourcePhoto(initialPhotoUri).then(async (prepared) => {
+      if (!active) {
+        if (Platform.OS === 'web' && prepared.uri.startsWith('blob:')) URL.revokeObjectURL(prepared.uri);
+        return;
+      }
+      setSource(prepared);
+      const data = initialSegmentation ?? await findPhotoMasks(prepared);
+      if (!active) return;
+      if (!data.cakes.length) throw new Error('No cakes were detected. Adjust the crop or try another photo.');
+      setSegmentation(data);
+      setSelectedMask(data.cakes[0]);
+    }).catch((err) => {
+      if (active) setError(err.message || 'Could not prepare the photo.');
+    }).finally(() => {
+      if (active) setBusy('');
+    });
+    return () => { active = false; };
+  }, [initialPhotoUri, initialSegmentation]);
+
   async function pickPhoto(camera) {
     setError('');
     try {
@@ -91,12 +129,7 @@ export function CakePhotoSearch({ onSave, saving = false }) {
         : await ImagePicker.launchImageLibraryAsync(options);
       if (selection.canceled) return;
       setBusy('Opening photo…');
-      const context = ImageManipulator.manipulate(selection.assets[0].uri, { maxWidth: 1600, maxHeight: 1600 });
-      const image = await context.renderAsync();
-      if (Math.min(image.width, image.height) < MIN_CROP_EDGE) {
-        throw new Error('Choose a larger photo. Both sides must be at least 160 pixels.');
-      }
-      const prepared = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.9, base64: Platform.OS !== 'web' });
+      const prepared = await prepareSourcePhoto(selection.assets[0].uri);
       setSource(prepared);
       setSegmentation(null);
       setSelectedMask(null);
@@ -105,6 +138,7 @@ export function CakePhotoSearch({ onSave, saving = false }) {
       setScale(0.84);
       setCrop(null);
       setResult(null);
+      if (onSave) await detectCakes(prepared);
     } catch (err) {
       setError(err.message || 'Could not open the photo.');
     } finally {
@@ -112,16 +146,12 @@ export function CakePhotoSearch({ onSave, saving = false }) {
     }
   }
 
-  async function detectCakes() {
+  async function detectCakes(photo = source) {
     setBusy('Finding cake outlines…');
     setError('');
     setResult(null);
     try {
-      const data = await segmentCakePhoto(await imageUploadBody(source));
-      if (!data.cakes.length) {
-        setError('No cakes were detected. Adjust the crop or try another photo.');
-        return;
-      }
+      const data = await findPhotoMasks(photo);
       setSegmentation(data);
       setSelectedMask(data.cakes[0]);
       setShowOriginal(false);
@@ -229,7 +259,7 @@ export function CakePhotoSearch({ onSave, saving = false }) {
 
       {source && !crop && !segmentation && (
         <>
-          <Button label="Find cake outlines" primary icon="scan-outline" disabled={locked} onPress={detectCakes} />
+          <Button label="Find cake outlines" primary icon="scan-outline" disabled={locked} onPress={() => detectCakes()} />
           <Text style={styles.label}>Adjust the crop</Text>
           <Text style={styles.copy}>Tap the photo to move the frame, or use the arrow buttons.</Text>
           <Pressable

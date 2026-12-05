@@ -360,7 +360,7 @@ export function updateShopStatus(isOpen) {
  */
 export async function getMenu() {
   try {
-    return await apiRequest(`/menu?all=true`);
+    return await apiRequest(`/menu/staff`);
   } catch (err) {
     console.warn('API getMenu error:', err.message);
     return null;
@@ -518,14 +518,14 @@ export async function imageUploadBody(photo) {
   return JSON.stringify({ imageBase64: photo.base64 });
 }
 
-export async function uploadImage(fileUri) {
+export async function uploadMenuPhoto(fileUri, prepareMask = true) {
   const body = await prepareImageUpload(fileUri);
-  const timeoutMs = Math.max(ENV.API_TIMEOUT_MS, 45000);
-  const result = await apiRequest(ENV.UPLOAD_ENDPOINT, { method: 'POST', body }, timeoutMs);
+  const endpoint = prepareMask ? `${ENV.UPLOAD_ENDPOINT}?prepare_mask=true` : ENV.UPLOAD_ENDPOINT;
+  const result = await apiRequest(endpoint, { method: 'POST', body }, Math.max(ENV.API_TIMEOUT_MS, 90000));
   if (!result?.success || !/^(https?:\/\/|\/uploads\/)/i.test(result.url || '')) {
     throw new Error('The server did not return a usable image URL.');
   }
-  return result.url;
+  return result;
 }
 
 export function getRecognitionCakes() {
@@ -544,11 +544,16 @@ export function createRecognitionCake(details) {
   return apiRequest('/admin/cakes', { method: 'POST', body: JSON.stringify(details) });
 }
 
-export function uploadCakeReference(cakeId, body) {
+export function uploadCakeReference(cakeId, body, prepared = false, sourcePhotoUrl = null) {
+  const query = [
+    prepared && 'prepared=true',
+    sourcePhotoUrl && `source_photo_url=${encodeURIComponent(sourcePhotoUrl)}`,
+  ].filter(Boolean).join('&');
+  const suffix = query ? `?${query}` : '';
   return apiRequest(
-    `/admin/cakes/${encodeURIComponent(cakeId)}/images`,
+    `/admin/cakes/${encodeURIComponent(cakeId)}/images${suffix}`,
     { method: 'POST', body },
-    Math.max(ENV.API_TIMEOUT_MS, 45000)
+    Math.max(ENV.API_TIMEOUT_MS, 90000)
   );
 }
 

@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Button, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider } from './src/context/AppContext';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { StaffSignInScreen } from './src/screens/StaffSignInScreen';
+import { LavinoLoadingScreen } from './src/components/LavinoLoadingScreen';
 import { login, logout, restoreSession } from './src/services/api';
-import { COLORS } from './src/theme/colors';
+
+const MIN_STARTUP_DISPLAY_MS = 700;
 
 export default function App() {
   const [session, setSession] = useState('restoring');
@@ -21,7 +22,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    restoreSession(onExpired).then(finishRestore, showRestoreError);
+    let active = true;
+    let timer;
+    const minimumDisplay = new Promise(resolve => {
+      timer = setTimeout(resolve, MIN_STARTUP_DISPLAY_MS);
+    });
+    Promise.all([restoreSession(onExpired), minimumDisplay]).then(
+      ([restored]) => { if (active) finishRestore(restored); },
+      (err) => { if (active) showRestoreError(err); }
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [onExpired, finishRestore, showRestoreError]);
 
   const retryRestore = () => {
@@ -45,9 +58,11 @@ export default function App() {
     setSession('signedIn');
   };
 
+  const isPurpleHeader = session !== 'signedIn';
+
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
+      <StatusBar style={isPurpleHeader ? 'light' : 'dark'} />
       {session === 'signedIn' ? (
         <AppProvider signOut={signOut}>
           <AppNavigator />
@@ -55,22 +70,12 @@ export default function App() {
       ) : session === 'signedOut' ? (
         <StaffSignInScreen onSignIn={signIn} />
       ) : (
-        <View style={styles.sessionStatus}>
-          {restoreError ? (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>{restoreError}</Text>
-              <Button title="Retry" onPress={retryRestore} />
-            </>
-          ) : <ActivityIndicator size="large" color={COLORS.primary} accessibilityLabel="Checking staff session" />}
-        </View>
+        <LavinoLoadingScreen
+          error={restoreError}
+          onRetry={retryRestore}
+          subtitle={session === 'signingOut' ? 'SIGNING OUT...' : 'CAKE STUDIO • KITCHEN ATELIER'}
+        />
       )}
     </SafeAreaProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  sessionStatus: {
-    flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: COLORS.background,
-  },
-  error: { textAlign: 'center', color: COLORS.danger, marginBottom: 12 },
-});

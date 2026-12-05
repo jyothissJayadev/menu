@@ -11,7 +11,7 @@ import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { StatusBadge } from './StatusBadge';
 import { useApp } from '../context/AppContext';
 
-export const OrderCard = ({ order, onPress, onEdit }) => {
+export const OrderCard = ({ order, onPress }) => {
   const { updateOrderStatus, cancelOrder } = useApp();
 
   const getElapsedTime = (isoString) => {
@@ -99,22 +99,7 @@ export const OrderCard = ({ order, onPress, onEdit }) => {
         </View>
 
         <View style={styles.buttonsGroup}>
-          {onEdit && (
-            <TouchableOpacity
-              style={styles.btnEdit}
-              onPress={(e) => {
-                e.stopPropagation();
-                onEdit(order);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Edit order details"
-            >
-              <Ionicons name="create-outline" size={14} color={COLORS.primaryDark} />
-              <Text style={styles.btnEditText}>Edit</Text>
-            </TouchableOpacity>
-          )}
-
-          {/* Only forward progression buttons on card. Revert is inside the detail modal */}
+          {/* Only forward progression buttons on card. Revert and edit are inside the detail modal */}
           {order.status === 'pending' && (
             <>
               <TouchableOpacity
@@ -354,27 +339,7 @@ const styles = StyleSheet.create({
   buttonsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
-    flexWrap: 'wrap',
     gap: 6,
-    flex: 1,
-    marginLeft: 8,
-  },
-  btnEdit: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    paddingVertical: 6,
-    paddingHorizontal: 9,
-    borderRadius: 8,
-    gap: 3,
-  },
-  btnEditText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
   },
   btnReject: {
     flexDirection: 'row',

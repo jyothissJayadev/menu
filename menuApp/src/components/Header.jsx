@@ -1,6 +1,6 @@
 // src/components/Header.jsx
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, Image, StyleSheet, TouchableOpacity, Alert, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
@@ -10,6 +10,20 @@ import { ServerStatusBanner } from './ServerStatusBanner';
 export const Header = () => {
   const { signOut } = useApp();
 
+  const handleSignOutPress = () => {
+    if (Platform.OS === 'web') {
+      if (window.confirm('Are you sure you want to sign out?')) {
+        signOut();
+      }
+      return;
+    }
+
+    Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign Out', style: 'destructive', onPress: signOut },
+    ]);
+  };
+
   return (
     <View style={styles.headerWrapper}>
       <PhoneNotch />
@@ -17,9 +31,7 @@ export const Header = () => {
       <View style={styles.container}>
         <View style={styles.topRow}>
           <View style={styles.brandContainer}>
-            <View style={styles.logoBadge}>
-              <Ionicons name="gift-outline" size={18} color={COLORS.surface} />
-            </View>
+            <Image source={require('../../assets/icon.png')} style={styles.logoBadge} accessibilityLabel="Lavino logo" />
             <View>
               <Text style={styles.brandName}>Lavino Cake Studio</Text>
               <Text style={styles.brandTagline}>Cherupuzha  •  Kitchen Atelier</Text>
@@ -28,7 +40,7 @@ export const Header = () => {
 
           <TouchableOpacity
             style={styles.signOutBtn}
-            onPress={signOut}
+            onPress={handleSignOutPress}
             accessibilityRole="button"
             accessibilityLabel="Sign out"
             hitSlop={8}
@@ -66,15 +78,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SHADOWS.sm,
-  },
+  logoBadge: { width: 38, height: 38 },
   brandName: {
     fontFamily: FONTS.display,
     fontSize: 18,

@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from ..common import fail, log, now, response
 from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert
-from ..models.menu import menu_photo_urls
+from ..models.menu import reference_photo_urls
 from ..services.embeddings import DIMENSIONS, MAX_BYTES, MODEL, PREPROCESS_VERSION, prepare_image
 from ..services.storage import delete_reference_image, r2_storage
 from .embeddings import embed_reference
@@ -183,9 +183,9 @@ async def add_image(
         fail(413, "Image must be no larger than 5 MiB.")
     cakes = database.cakes
     if source_photo_url is not None:
-        item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1})
-        if not item or source_photo_url not in menu_photo_urls(item):
-            fail(422, "The original menu photo is no longer in this cake's gallery.")
+        item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1, "referenceImageUrls": 1})
+        if not item or source_photo_url not in reference_photo_urls(item):
+            fail(422, "This photo is no longer a reference image for this cake.")
     if not prepared:
         if not await run_in_threadpool(cakes.find_one, query, {"_id": 1}):
             fail(404, "Cake not found.")
@@ -219,8 +219,8 @@ async def add_image(
     if result.matched_count:
         if source_photo_url:
             # Masking and embedding can finish after an item edit removed the source.
-            item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1})
-            if not item or source_photo_url not in menu_photo_urls(item):
+            item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1, "referenceImageUrls": 1})
+            if not item or source_photo_url not in reference_photo_urls(item):
                 await run_in_threadpool(cakes.update_one, query, {
                     "$pull": {"images": {"image_id": entry["image_id"], "source_photo_url": source_photo_url}},
                     "$set": {"updatedAt": now()},
@@ -264,6 +264,8 @@ async def replace_image(
 
     entry = await embed_reference(request, image, prefix=f"cake-identifier/cakes/{cake_id}")
     entry.update({"image_id": target_id, "sha256": digest, "created_at": now()})
+    if previous.get("source_photo_url"):
+        entry["source_photo_url"] = previous["source_photo_url"]
     try:
         result = await run_in_threadpool(cakes.update_one, {
             "_id": query["_id"],
@@ -285,7 +287,7 @@ async def replace_image(
         # Imported menu items can still use the previous reference as a public photo.
         menu_link = {"$regex": rf"/{re.escape(obsolete['object_key'])}(?:[?#]|$)"}
         in_menu = result.matched_count and await run_in_threadpool(
-            database.items.find_one, {"$or": [{"image": menu_link}, {"imageUrls": menu_link}]}, {"_id": 1},
+            database.items.find_one, {"$or": [{"image": menu_link}, {"imageUrls": menu_link}, {"referenceImageUrls": menu_link}]}, {"_id": 1},
         )
         if not in_menu:
             await run_in_threadpool(delete_reference_image, obsolete["bucket"], obsolete["object_key"])

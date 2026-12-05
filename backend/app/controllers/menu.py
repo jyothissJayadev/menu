@@ -8,15 +8,27 @@ from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert, update
 from ..models.menu import (
     CATEGORY_ORDER, by_name, is_device_image, item_values, prune_categories,
-    remove_missing_photo_references,
+    reference_photo_urls, remove_missing_photo_references, set_cover_image,
 )
 from ..services.storage import upload_image
 
 
 def get_menu(all: str = "", database=Depends(db)):
+    return menu_response(database, include_all=all == "true")
+
+
+def get_staff_menu(database=Depends(db)):
+    return menu_response(database, include_all=True, include_references=True)
+
+
+def menu_response(database, *, include_all, include_references=False):
     categories = database.categories.find({}, {"companyId": 0}).sort(CATEGORY_ORDER)
-    items = list(database.items.find({}, {"companyId": 0}))
-    include_all = all == "true"
+    projection = {"companyId": 0}
+    if not include_references:
+        projection["referenceImageUrls"] = 0
+    items = list(database.items.find({}, projection))
+    if include_references:
+        add_legacy_reference_urls(database, items)
     grouped = defaultdict(list)
     for item in items:
         if is_device_image(item.get("image")):
@@ -29,6 +41,28 @@ def get_menu(all: str = "", database=Depends(db)):
         ],
         "allItems": items,
     })
+
+
+def add_legacy_reference_urls(database, items):
+    legacy = {
+        item["_id"]: item for item in items
+        if "referenceImageUrls" not in item
+    }
+    if not legacy:
+        return
+    sources = {
+        cake["_id"]: {
+            image.get("source_photo_url") for image in cake.get("images", [])
+        }
+        for cake in database.cakes.find(
+            {"_id": {"$in": list(legacy)}}, {"images.source_photo_url": 1},
+        )
+    }
+    for item_id, item in legacy.items():
+        gallery = item.get("imageUrls") or []
+        cover = item.get("image") or next(iter(gallery), None)
+        linked = sources.get(item_id, set()) & reference_photo_urls(item)
+        item["referenceImageUrls"] = [url for url in gallery if url in linked and url != cover]
 
 
 def reorder(body=Depends(read_body), database=Depends(db)):
@@ -100,6 +134,7 @@ def create_item(submission=Depends(read_image), database=Depends(db)):
     normalize_pricing(values)
     if image:
         values["image"], _ = upload_image(image, "cakes")
+    set_cover_image(values)
     if category_name:
         values["categoryId"] = by_name(database, category_name, 99)["_id"]
     return response(insert(database.items, {
@@ -119,12 +154,13 @@ def update_item(itemId: str, submission=Depends(read_image), database=Depends(db
     normalize_pricing(values, existing_item=existing_item)
     if image:
         values["image"], _ = upload_image(image, "cakes")
+    set_cover_image(values, existing_item)
     if category_name:
         values["categoryId"] = by_name(database, category_name, 99)["_id"]
     item = update(database.items, query, values)
     if not item:
         fail(404, "Item not found")
-    if "image" in values or "imageUrls" in values:
+    if any(field in values for field in ("image", "imageUrls", "referenceImageUrls")):
         remove_missing_photo_references(database, item)
     prune_categories(database)
     item.pop("companyId", None)

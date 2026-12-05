@@ -1,7 +1,7 @@
 // webMenu/src/components/AppHeader.jsx
 import React from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Gift } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
 /**
  * Shared sticky header aligned with menuApp/src/components/Header.jsx.
@@ -28,8 +28,8 @@ export const AppHeader = ({
               <ArrowLeft className="w-4 h-4" />
             </Link>
           ) : (
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-[10px] bg-primary flex items-center justify-center text-white shadow-[0_1px_3px_rgba(26,16,43,0.12)] shrink-0">
-              <Gift className="w-5 h-5" />
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-[11px] bg-primary border border-[#B68A4A]/70 flex items-center justify-center text-white shadow-[0_1px_3px_rgba(26,16,43,0.14)] shrink-0">
+              <span className="text-lg sm:text-xl font-black leading-none">L</span>
             </div>
           )}
 

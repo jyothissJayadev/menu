@@ -1,9 +1,10 @@
 // webMenu/src/pages/OrderTrackingPage.jsx
 import React, { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
-import { CheckCircle2, Clock, ChefHat, Sparkles, ArrowLeft, RefreshCw, Gift, XCircle, Calendar } from "lucide-react";
+import { CheckCircle2, Clock, ChefHat, Sparkles, ArrowLeft, Gift, XCircle, Calendar } from "lucide-react";
 import { fetchOrderStatus } from "../api";
 import { StatusBadge } from "../components/StatusBadge";
+import { LavinoLoadingScreen } from "../components/LavinoLoadingScreen";
 
 export const OrderTrackingPage = () => {
   const { orderId } = useParams();
@@ -61,13 +62,7 @@ export const OrderTrackingPage = () => {
   const displayOrderNumber = order?.orderNumber || order?.orderNo?.replace("ORD-", "") || "101";
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-canvas flex flex-col items-center justify-center p-4">
-        <RefreshCw className="w-8 h-8 text-primary animate-spin mb-3" />
-        <p className="text-sm font-bold text-secondary">Connecting to Lavino Kitchen...</p>
-        <p className="text-xs text-muted mt-1">Retrieving order #{orderId}</p>
-      </div>
-    );
+    return <LavinoLoadingScreen subtitle={`CONNECTING TO KITCHEN • #${orderId}`} />;
   }
 
   if (error || !order) {

@@ -21,7 +21,14 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
-import { uploadImage, resolveMediaUrl } from '../services/api';
+import {
+  createRecognitionCake,
+  prepareImageUpload,
+  resolveMediaUrl,
+  segmentCakePhoto,
+  uploadCakeReference,
+  uploadMenuPhoto,
+} from '../services/api';
 
 const showAlert = (title, message) => {
   if (Platform.OS === 'web') window.alert(message);
@@ -158,7 +165,7 @@ const PricingModeSlider = ({ mode, onChange }) => {
   );
 };
 
-const MAX_MENU_PHOTOS = 10;
+const MAX_REFERENCE_PHOTOS = 10;
 
 export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   const { categories, addItem, updateItem } = useApp();
@@ -173,8 +180,12 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   const [hasOffer, setHasOffer] = useState(false);
   const [offerPrice, setOfferPrice] = useState('');
   const [available, setAvailable] = useState(true);
+  const [coverImage, setCoverImage] = useState('');
   const [photos, setPhotos] = useState([]);
-  const [photoUrl, setPhotoUrl] = useState('');
+  const [queuedPhotos, setQueuedPhotos] = useState([]);
+  const [review, setReview] = useState(null);
+  const approvedMasks = useRef(new Map());
+  const savedItemId = useRef(null);
   const [variants, setVariants] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -199,7 +210,10 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       );
       setAvailable(initialItem.available !== undefined ? initialItem.available : true);
       const savedPhotos = Array.isArray(initialItem.imageUrls) ? initialItem.imageUrls : [];
-      setPhotos([...new Set([initialItem.image, ...savedPhotos].filter(Boolean))].slice(0, MAX_MENU_PHOTOS));
+      const cover = initialItem.image || savedPhotos[0] || '';
+      setCoverImage(cover);
+      const references = initialItem.referenceImageUrls ?? [];
+      setPhotos([...new Set(references.filter((url) => url && url !== cover))].slice(0, MAX_REFERENCE_PHOTOS));
       setVariants(
         hasExistingVariants
           ? initialItem.variants.map((v) => ({
@@ -217,6 +231,7 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       setHasOffer(false);
       setOfferPrice('');
       setAvailable(true);
+      setCoverImage('');
       setPhotos([]);
       setVariants([]);
     }
@@ -224,7 +239,6 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
     setIsAddingNewCat(false);
     setNewCatNameInput('');
     setAssignedNewCategoryName(null);
-    setPhotoUrl('');
   }, [initialItem, visible, firstCategoryId]);
 
   const handleAddPreset = (weight) => {
@@ -253,10 +267,63 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   }, [categories]);
 
   const appendPhotos = (uris) => {
-    const combined = [...new Set([...photos, ...uris])];
-    setPhotos(combined.slice(0, MAX_MENU_PHOTOS));
-    if (combined.length > MAX_MENU_PHOTOS) {
-      showAlert('Photo limit', 'Only the first 10 photos were kept.');
+    setQueuedPhotos([...new Set(uris)].slice(0, MAX_REFERENCE_PHOTOS - photos.length));
+  };
+
+  const maskNextPhoto = async (queue = queuedPhotos, candidate = 0) => {
+    const [uri] = queue;
+    setReview(null);
+    if (!uri) return;
+    setReview({ masking: true });
+    try {
+      const result = await segmentCakePhoto(await prepareImageUpload(uri));
+      const masks = result.cakes ?? [];
+      const index = masks.length ? candidate % masks.length : 0;
+      setReview({
+        crop: masks[index]?.crop,
+        candidate: index,
+        error: masks.length ? '' : 'No cake outline found.',
+      });
+    } catch (error) {
+      setReview({ error: error.message || 'Could not mask the photo.' });
+    }
+  };
+
+  const advancePhoto = () => {
+    const remaining = queuedPhotos.slice(1);
+    setQueuedPhotos(remaining);
+    void maskNextPhoto(remaining);
+  };
+
+  const confirmPhoto = async () => {
+    if (!review?.crop || isUploading) return;
+    setIsUploading(true);
+    try {
+      const { url } = await uploadMenuPhoto(queuedPhotos[0], false);
+      approvedMasks.current.set(url, review.crop);
+      setPhotos((current) => [...new Set([...current, url])]);
+      advancePhoto();
+    } catch (error) {
+      setReview({ ...review, error: error.message || 'Could not upload the photo.' });
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handlePickCover = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      setIsUploading(true);
+      const { url } = await uploadMenuPhoto(result.assets[0].uri, false);
+      setCoverImage(url);
+    } catch (error) {
+      showAlert('Could not upload cover image', error.message || 'Try uploading the cover image again.');
+    } finally {
+      setIsUploading(false);
     }
   };
 
@@ -265,7 +332,7 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
-        selectionLimit: MAX_MENU_PHOTOS - photos.length,
+        selectionLimit: MAX_REFERENCE_PHOTOS - photos.length,
         quality: 0.8,
       });
 
@@ -289,8 +356,6 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       }
 
       const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: true,
-        aspect: [4, 3],
         quality: 0.8,
       });
 
@@ -317,13 +382,16 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   };
 
   const handleClose = () => {
-    if (isUploading) return;
+    if (isUploading || review) return;
     setAssignedNewCategoryName(null);
+    setQueuedPhotos([]);
+    approvedMasks.current.clear();
+    savedItemId.current = null;
     onClose();
   };
 
   const handleSubmit = async () => {
-    if (isUploading) return;
+    if (isUploading || queuedPhotos.length) return;
     if (!name.trim()) {
       showAlert('Missing Field', 'Please enter the cake / item name.');
       return;
@@ -399,28 +467,8 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       finalOfferPrice = null;
     }
 
-    const pendingUrl = photoUrl.trim();
-    const finalPhotos = [...new Set([...photos, ...(pendingUrl ? [pendingUrl] : [])])];
-    if (finalPhotos.length > MAX_MENU_PHOTOS) {
-      showAlert('Photo limit', 'A menu item can have up to 10 photos.');
-      return;
-    }
+    const finalPhotos = photos;
     setIsUploading(true);
-    setPhotos(finalPhotos.slice());
-    setPhotoUrl('');
-    try {
-      for (const [index, uri] of finalPhotos.entries()) {
-        if (/^(file|content|blob|data|ph|assets-library):/i.test(uri)) {
-          const uploaded = await uploadImage(uri);
-          finalPhotos[index] = uploaded;
-          setPhotos((current) => current.map((photo) => photo === uri ? uploaded : photo));
-        }
-      }
-    } catch (err) {
-      setIsUploading(false);
-      showAlert('Could not upload image', err.message || 'Try uploading the remaining photos again.');
-      return;
-    }
 
     const payload = {
       name: name.trim(),
@@ -431,24 +479,50 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       offerPrice: finalOfferPrice,
       variants: cleanedVariants,
       available,
-      image: finalPhotos[0] || '',
-      imageUrls: finalPhotos,
+      image: coverImage,
+      referenceImageUrls: finalPhotos,
     };
 
     try {
-      const saved = initialItem
-        ? await updateItem(initialItem._id, payload, assignedNewCategoryName)
+      const itemId = savedItemId.current || initialItem?._id;
+      const saved = itemId
+        ? await updateItem(itemId, payload, assignedNewCategoryName)
         : await addItem(payload, assignedNewCategoryName);
       if (!saved) {
         showAlert('Could not save item', 'Menu changes could not be saved. Please try again.');
         return;
       }
-      const expected = [...new Set(finalPhotos)];
-      if (expected.length > 1 && !expected.every((url, index) => saved.imageUrls?.[index] === url)) {
-        showAlert('Gallery was not saved', 'Your server did not save the full gallery. Update the backend before retrying.');
+      savedItemId.current = saved._id;
+      if (saved.image !== coverImage || !Array.isArray(saved.referenceImageUrls)
+        || saved.referenceImageUrls.length !== finalPhotos.length
+        || !finalPhotos.every((url, index) => saved.referenceImageUrls[index] === url)) {
+        showAlert('Images could not be saved', 'The server did not save the cover and reference images separately.');
         return;
       }
-      handleClose();
+      const references = finalPhotos.filter((url) => approvedMasks.current.has(url));
+      if (references.length) {
+        const kiloPrice = cleanedVariants.find(({ weight }) => /^1(?:\.0+)?\s*kg$/i.test(weight))?.price;
+        const profile = await createRecognitionCake({
+          menu_item_id: saved._id,
+          name: payload.name,
+          description: payload.description || payload.name,
+          price_per_kg_paise: Math.round((kiloPrice ?? finalPrice) * 100),
+        });
+        for (const url of references) {
+          await uploadCakeReference(profile.id, JSON.stringify({
+            imageBase64: approvedMasks.current.get(url),
+          }), true, url);
+          approvedMasks.current.delete(url);
+        }
+      }
+      savedItemId.current = null;
+      onClose();
+    } catch (error) {
+      const saved = Boolean(savedItemId.current);
+      showAlert(
+        saved ? 'Item saved, mask upload failed' : 'Could not save item',
+        error.message || 'Try saving again.',
+      );
     } finally {
       setIsUploading(false);
     }
@@ -475,9 +549,46 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
     savingsAmount > 0 ? Math.round((savingsAmount / numericPrice) * 100) : 0;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={handleClose}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent
+      onRequestClose={handleClose}
+    >
       <View style={styles.overlay}>
         <View style={styles.sheetContainer}>
+          {review ? (
+            <View style={[styles.maskReview, { paddingBottom: Math.max(insets.bottom + 8, 20) }]}>
+              <Text style={styles.modalTitle}>Review mask</Text>
+              {review.masking ? (
+                <ActivityIndicator accessibilityLabel="Masking photo" color={COLORS.primary} />
+              ) : (
+                <>
+                  {review.crop && (
+                    <Image
+                      source={{ uri: `data:image/jpeg;base64,${review.crop}` }}
+                      style={styles.maskPreview}
+                      resizeMode="contain"
+                      accessibilityLabel="Masked cake preview"
+                    />
+                  )}
+                  {review.error ? <Text accessibilityRole="alert">{review.error}</Text> : null}
+                  <View style={styles.uploadBtnRow}>
+                    <TouchableOpacity style={styles.uploadBtn} accessibilityRole="button" disabled={isUploading || !review.crop} onPress={confirmPhoto}>
+                      <Text style={styles.uploadBtnText}>{isUploading ? 'Uploading…' : 'Confirm'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.uploadBtn} accessibilityRole="button" disabled={isUploading} onPress={() => maskNextPhoto(queuedPhotos, (review.candidate ?? -1) + 1)}>
+                      <Text style={styles.uploadBtnText}>Remask</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.uploadBtn} accessibilityRole="button" disabled={isUploading} onPress={advancePhoto}>
+                      <Text style={styles.uploadBtnText}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+            </View>
+          ) : (
+          <>
           {/* Modal Header */}
           <View style={styles.header}>
             <View>
@@ -810,16 +921,45 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
               )}
             </View>
 
-            {/* 3. CAKE IMAGE UPLOAD CATEGORY (LAST SECTION) */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
                 <View style={styles.sectionIconBadge}>
                   <Ionicons name="image-outline" size={16} color={COLORS.primary} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>Cake Photos</Text>
+                  <Text style={styles.sectionTitle}>Cover Image</Text>
+                  <Text style={styles.sectionSubtitle}>Shown on the customer menu</Text>
+                </View>
+              </View>
+              <View style={styles.uploadSection}>
+                {coverImage ? (
+                  <View style={styles.previewContainer}>
+                    <Image source={{ uri: resolveMediaUrl(coverImage) }} style={styles.previewImage} resizeMode="cover" accessibilityLabel="Menu cover image" />
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove cover image"
+                      style={styles.removeImageBtn}
+                      onPress={() => setCoverImage('')}
+                      disabled={isUploading}
+                    >
+                      <Ionicons name="trash" size={14} color={COLORS.textWhite} />
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+                <TouchableOpacity style={styles.uploadBtn} accessibilityRole="button" disabled={isUploading} onPress={handlePickCover}>
+                  <Text style={styles.uploadBtnText}>{coverImage ? 'Replace Cover' : 'Upload Cover'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeader}>
+                <View style={styles.sectionIconBadge}>
+                  <Ionicons name="image-outline" size={16} color={COLORS.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>Recognition Reference Images</Text>
                   <Text style={styles.sectionSubtitle}>
-                    The first photo is the menu cover · {photos.length} / {MAX_MENU_PHOTOS}
+                    Used for cake search · {photos.length} / {MAX_REFERENCE_PHOTOS}
                   </Text>
                 </View>
               </View>
@@ -828,21 +968,27 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
                 {photos.length ? (
                   <View style={styles.photoGrid}>
                     {photos.map((uri, index) => (
-                      <View key={uri} style={styles.previewContainer}>
-                        <Image source={{ uri: resolveMediaUrl(uri) }} style={styles.previewImage} resizeMode="cover" />
-                        <TouchableOpacity
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove photo ${index + 1}`}
-                          style={styles.removeImageBtn}
-                          disabled={isUploading}
-                          onPress={() => setPhotos((current) => current.filter((photo) => photo !== uri))}
-                        >
-                          <Ionicons name="trash" size={14} color={COLORS.textWhite} />
-                        </TouchableOpacity>
+                      <View key={uri}>
+                        <Text style={styles.photoLabel}>{`Photo ${index + 1}`}</Text>
+                        <View style={styles.previewContainer}>
+                          <Image source={{ uri: resolveMediaUrl(uri) }} style={styles.previewImage} resizeMode="cover" accessibilityLabel={`Original reference image ${index + 1}`} />
+                          <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove photo ${index + 1}`}
+                            style={styles.removeImageBtn}
+                            disabled={isUploading}
+                            onPress={() => {
+                              approvedMasks.current.delete(uri);
+                              setPhotos((current) => current.filter((photo) => photo !== uri));
+                            }}
+                          >
+                            <Ionicons name="trash" size={14} color={COLORS.textWhite} />
+                          </TouchableOpacity>
+                        </View>
                       </View>
                     ))}
                   </View>
-                ) : (
+                ) : queuedPhotos.length ? null : (
                   <View style={styles.uploadEmptyState}>
                     <Ionicons name="images-outline" size={34} color={COLORS.textLight} />
                     <Text style={styles.uploadPrompt}>No image selected yet</Text>
@@ -852,36 +998,41 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
                   </View>
                 )}
 
-                <View style={styles.uploadBtnRow}>
-                  <TouchableOpacity
-                    style={styles.uploadBtn}
-                    onPress={handlePickFromGallery}
-                    disabled={isUploading || photos.length >= MAX_MENU_PHOTOS}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons name="albums-outline" size={16} color={COLORS.primaryDark} />
-                    <Text style={styles.uploadBtnText}>Add Photos</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.uploadBtn}
-                    onPress={handleTakePhoto}
-                    disabled={isUploading || photos.length >= MAX_MENU_PHOTOS}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons name="camera-outline" size={16} color={COLORS.primaryDark} />
-                    <Text style={styles.uploadBtnText}>Take Photo</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <TextInput
-                  style={[styles.textInput, { marginTop: 8, fontSize: 11, paddingVertical: 6 }]}
-                  placeholder="Or paste online image URL"
-                  placeholderTextColor={COLORS.textLight}
-                  value={photoUrl}
-                  onChangeText={setPhotoUrl}
-                  editable={!isUploading && photos.length < MAX_MENU_PHOTOS}
-                />
+                {queuedPhotos.length ? (
+                  <>
+                    <View style={styles.photoGrid}>
+                      {queuedPhotos.map((uri) => (
+                        <View key={uri} style={styles.previewContainer}>
+                          <Image source={{ uri }} style={styles.previewImage} resizeMode="cover" />
+                        </View>
+                      ))}
+                    </View>
+                    <TouchableOpacity style={styles.uploadBtn} accessibilityRole="button" onPress={() => void maskNextPhoto()}>
+                      <Text style={styles.uploadBtnText}>Upload</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <View style={styles.uploadBtnRow}>
+                    <TouchableOpacity
+                      style={styles.uploadBtn}
+                      onPress={handlePickFromGallery}
+                      disabled={isUploading || photos.length >= MAX_REFERENCE_PHOTOS}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="albums-outline" size={16} color={COLORS.primaryDark} />
+                      <Text style={styles.uploadBtnText}>Add Reference Photos</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.uploadBtn}
+                      onPress={handleTakePhoto}
+                      disabled={isUploading || photos.length >= MAX_REFERENCE_PHOTOS}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="camera-outline" size={16} color={COLORS.primaryDark} />
+                      <Text style={styles.uploadBtnText}>Take Photo</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             </View>
           </ScrollView>
@@ -897,14 +1048,14 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
               <Text style={styles.cancelBtnText}>Cancel</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.saveBtn, isUploading && { opacity: 0.7 }]}
+              style={[styles.saveBtn, (isUploading || queuedPhotos.length > 0) && { opacity: 0.7 }]}
               onPress={handleSubmit}
-              disabled={isUploading}
+              disabled={isUploading || queuedPhotos.length > 0}
             >
               {isUploading ? (
                 <>
                   <ActivityIndicator size="small" color={COLORS.textWhite} />
-                  <Text style={styles.saveBtnText}>Uploading...</Text>
+                  <Text style={styles.saveBtnText}>Saving…</Text>
                 </>
               ) : (
                 <>
@@ -916,6 +1067,8 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
               )}
             </TouchableOpacity>
           </View>
+          </>
+          )}
         </View>
       </View>
     </Modal>
@@ -1366,6 +1519,9 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 10,
   },
+  maskReview: { padding: 20, gap: 14 },
+  maskPreview: { width: '100%', height: 240 },
+  photoLabel: { fontSize: 11, fontWeight: '600', color: COLORS.textSecondary, marginBottom: 4 },
   previewContainer: {
     width: 100,
     height: 100,

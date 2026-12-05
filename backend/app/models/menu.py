@@ -47,9 +47,9 @@ def image_url(value):
     return value
 
 
-def image_urls(values):
+def image_urls(values, field="imageUrls"):
     if not isinstance(values, list) or len(values) > 10:
-        fail(400, "imageUrls must contain up to 10 image URLs.")
+        fail(400, f"{field} must contain up to 10 image URLs.")
     if any(not isinstance(value, str) or not value.strip() for value in values):
         fail(400, "Each photo must have an image URL.")
     return list(dict.fromkeys(image_url(value) for value in values))
@@ -78,16 +78,33 @@ def item_values(body, creating=False):
     if "imageUrls" in body:
         photos = image_urls(body["imageUrls"])
         values.update(imageUrls=photos, image=photos[0] if photos else "")
+    if "referenceImageUrls" in body:
+        values["referenceImageUrls"] = image_urls(body["referenceImageUrls"], "referenceImageUrls")
+        if "image" in body:
+            values["image"] = image_url(body["image"])
     return values
 
 
-def menu_photo_urls(item):
+def set_cover_image(values, existing_item=None):
+    item = {**(existing_item or {}), **values}
+    if "referenceImageUrls" not in item:
+        return
+    cover = item.get("image") or ""
+    if cover and cover in item["referenceImageUrls"]:
+        fail(400, "Use separate images for the menu cover and recognition references.")
+    if "image" in values or "referenceImageUrls" in values:
+        values["imageUrls"] = [cover] if cover else []
+
+
+def reference_photo_urls(item):
+    if "referenceImageUrls" in item:
+        return set(item["referenceImageUrls"]) - {item.get("image")}
     return {url for url in [item.get("image"), *(item.get("imageUrls") or [])] if url}
 
 
 def remove_missing_photo_references(database, item):
     missing_source = {
-        "source_photo_url": {"$type": "string", "$nin": sorted(menu_photo_urls(item))},
+        "source_photo_url": {"$type": "string", "$nin": sorted(reference_photo_urls(item))},
     }
     return database.cakes.update_one(
         {"_id": item["_id"], "images": {"$elemMatch": missing_source}},
