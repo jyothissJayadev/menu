@@ -183,21 +183,30 @@ export async function fetchMenu() {
   }
 }
 
-export async function segmentCakePhoto(file, signal) {
+async function scanCakePhoto(file, mode, signal) {
   const body = new FormData();
   body.append("image", file);
   const response = await fetchWithTimeout(
-    `${API_BASE_URL}/menu/identify/segment`,
+    `${API_BASE_URL}/menu/identify/${mode}`,
     { method: "POST", body, signal },
     60000
   );
   const data = await response.json().catch(() => null);
+  signal?.throwIfAborted();
   if (!response.ok || !Array.isArray(data?.cakes)) {
     throw new Error(response.status < 500 && response.status !== 404 && data?.error
       ? data.error
       : "Cake outlines are unavailable. You can still search with the original photo.");
   }
   return data;
+}
+
+export function segmentCakePhoto(file, signal) {
+  return scanCakePhoto(file, "segment", signal);
+}
+
+export function scanLiveCake(file, signal) {
+  return scanCakePhoto(file, "live", AbortSignal.any([signal, AbortSignal.timeout(20000)]));
 }
 
 export function maskedCakeFile(cake) {

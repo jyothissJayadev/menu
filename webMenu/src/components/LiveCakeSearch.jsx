@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { maskedCakeFile, searchCakePhoto, segmentCakePhoto } from "../api";
+import { maskedCakeFile, scanLiveCake, searchCakePhoto } from "../api";
 
-const SAMPLE_INTERVAL = 650;
+const SAMPLE_INTERVAL = 250;
 const STABILITY_THRESHOLD = 10;
-const MAX_FRAME_WAIT = 1950;
+const MAX_FRAME_WAIT = 1500;
 const STALE_OUTLINE_THRESHOLD = 42;
 const NEW_SCENE_THRESHOLD = 18;
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
@@ -35,7 +35,11 @@ export function LiveCakeSearch() {
   const [cameraFailed, setCameraFailed] = useState(false);
   const [prediction, setPrediction] = useState(null);
   const selectedCake = scene?.cakes.find(({ id }) => id === selectedId);
-  const match = prediction?.scene === scene && prediction?.id === selectedId ? prediction : null;
+  const match = selectedCake?.match
+    ? { data: selectedCake.match }
+    : selectedCake?.match_error
+      ? { error: selectedCake.match_error }
+      : prediction?.scene === scene && prediction?.id === selectedId ? prediction : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -95,7 +99,7 @@ export function LiveCakeSearch() {
 
       lastSent = current;
       waitingSince = null;
-      setStatus("Finding cake outlines…");
+      setStatus("Identifying cakes…");
       try {
         const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
         frame.width = Math.round(video.videoWidth * scale);
@@ -104,11 +108,12 @@ export function LiveCakeSearch() {
         const blob = await new Promise(resolve => frame.toBlob(resolve, "image/jpeg", 0.85));
         if (controller.signal.aborted) return;
         if (!blob) throw new Error("Couldn't capture a frame. Try scanning again.");
-        const data = await segmentCakePhoto(new File([blob], "camera-frame.jpg", { type: "image/jpeg" }), controller.signal);
+        const data = await scanLiveCake(blob, controller.signal);
         if (controller.signal.aborted || rescan.current) return;
         if (document.hidden || difference(current, readSample()) >= STALE_OUTLINE_THRESHOLD) {
           lastSent = null;
           previous = null;
+          setScene(null);
           setStatus("Hold the camera steady");
         } else if (data.cakes.length) {
           setSelectedId(data.cakes[0].id);
@@ -120,7 +125,7 @@ export function LiveCakeSearch() {
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setStatus(error.name === "AbortError" ? "The scan timed out. Try scanning again." : error.message);
+          setStatus(error.name === "TimeoutError" ? "The scan timed out. Try scanning again." : error.message);
         }
       } finally {
         schedule();
@@ -146,7 +151,7 @@ export function LiveCakeSearch() {
         await video.play();
         if (controller.signal.aborted) return;
         setStatus("Point the camera at a cake");
-        schedule();
+        scan();
       } catch (error) {
         stream?.getTracks().forEach(track => track.stop());
         if (!controller.signal.aborted) {
@@ -166,7 +171,7 @@ export function LiveCakeSearch() {
   }, [session]);
 
   useEffect(() => {
-    if (!selectedCake) return;
+    if (!selectedCake || selectedCake.match || selectedCake.match_error) return;
     const controller = new AbortController();
     const id = selectedCake.id;
     async function identify() {

@@ -1,8 +1,9 @@
+from base64 import b64decode
 from collections import deque
 from time import monotonic
 
 import numpy as np
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from pymongo.errors import PyMongoError
 from starlette.concurrency import run_in_threadpool
 
@@ -34,12 +35,8 @@ async def public_search_slot():
         public_searches_in_flight -= 1
 
 
-async def identify(request: Request, submission=Depends(read_image), database=Depends(db)):
-    body, file = submission
-    image = uploaded_image(body, file, max_bytes=MAX_BYTES)
-    if image is None:
-        fail(400, "Send multipart field 'image' or JSON field 'imageBase64'.")
-    jpeg, _, _ = await run_in_threadpool(prepare_image, image[0])
+async def identify_image(request, database, raw):
+    jpeg, _, _ = await run_in_threadpool(prepare_image, raw)
     try:
         matrix, references = await run_in_threadpool(load_references, database.cakes)
     except PyMongoError as exc:
@@ -50,6 +47,18 @@ async def identify(request: Request, submission=Depends(read_image), database=De
         vector = await embed_image(request.app.state.voyage, jpeg, "query")
         query = np.asarray(vector, dtype=np.float32)
     return await run_in_threadpool(identify_cake, query, matrix, references)
+
+
+def submitted_image(submission):
+    body, file = submission
+    image = uploaded_image(body, file, max_bytes=MAX_BYTES)
+    if image is None:
+        fail(400, "Send multipart field 'image' or JSON field 'imageBase64'.")
+    return image[0]
+
+
+async def identify(request: Request, submission=Depends(read_image), database=Depends(db)):
+    return await identify_image(request, database, submitted_image(submission))
 
 
 async def public_identify(request: Request, submission=Depends(read_image), database=Depends(db)):
@@ -65,11 +74,22 @@ async def public_segment(submission=Depends(read_image)):
     return await segment_submission(submission, retry_center=False)
 
 
+async def public_live_scan(request: Request, submission=Depends(read_image), database=Depends(db)):
+    from ..services.cake_segmentation import segment_photo
+
+    scene = await run_in_threadpool(segment_photo, submitted_image(submission), include_preview=False)
+    if scene["cakes"]:
+        first_cake = scene["cakes"][0]
+        try:
+            result = await identify_image(request, database, b64decode(first_cake["crop"]))
+        except HTTPException as exc:
+            first_cake["match_error"] = exc.detail
+        else:
+            first_cake["match"] = {"status": result["status"], "cake": result["cake"]}
+    return scene
+
+
 async def segment_submission(submission, *, retry_center):
     from ..services.cake_segmentation import segment_photo
 
-    body, file = submission
-    image = uploaded_image(body, file, max_bytes=MAX_BYTES)
-    if image is None:
-        fail(400, "Send multipart field 'image' or JSON field 'imageBase64'.")
-    return await run_in_threadpool(segment_photo, image[0], retry_center=retry_center)
+    return await run_in_threadpool(segment_photo, submitted_image(submission), retry_center=retry_center)

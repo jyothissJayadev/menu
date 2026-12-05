@@ -20,11 +20,11 @@ def jpeg_base64(image):
     return b64encode(output.getvalue()).decode("ascii")
 
 
-def render_masks(photo, masks):
+def render_masks(photo, masks, *, include_preview=True):
     import cv2
 
-    annotated = photo.copy()
-    draw = ImageDraw.Draw(annotated)
+    annotated = photo.copy() if include_preview else None
+    draw = ImageDraw.Draw(annotated) if annotated is not None else None
     detections = []
     for mask in masks:
         mask = np.ascontiguousarray(mask > 0.5, dtype=np.uint8)
@@ -43,9 +43,10 @@ def render_masks(photo, masks):
         contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         outlines = []
         for contour in contours:
-            points = [tuple(point) for point in contour.reshape(-1, 2).tolist()]
-            if len(points) >= 3:
-                draw.line(points + points[:1], fill=color, width=max(2, round(max(photo.size) / 240)))
+            if len(contour) >= 3:
+                if draw is not None:
+                    points = [tuple(point) for point in contour.reshape(-1, 2).tolist()]
+                    draw.line(points + points[:1], fill=color, width=max(2, round(max(photo.size) / 240)))
                 simplified = cv2.approxPolyDP(contour, 1.5, closed=True).reshape(-1, 2)
                 if len(simplified) >= 3:
                     outlines.append([
@@ -63,7 +64,7 @@ def render_masks(photo, masks):
             "outlines": outlines,
         })
 
-    return {"preview": jpeg_base64(annotated) if detections else None, "cakes": detections}
+    return {"preview": jpeg_base64(annotated) if detections and annotated is not None else None, "cakes": detections}
 
 
 def predict_masks(detector, photo, classes):
@@ -89,7 +90,7 @@ def retry_center_masks(detector, photo, classes):
     ]
 
 
-def segment_photo(raw, *, retry_center=False):
+def segment_photo(raw, *, retry_center=False, include_preview=True):
     global model
     photo, _ = decode_image(raw)
     photo.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
@@ -108,7 +109,7 @@ def segment_photo(raw, *, retry_center=False):
             masks = predict_masks(model, photo, classes)
             if retry_center and not len(masks):
                 masks = retry_center_masks(model, photo, classes)
-        return render_masks(photo, masks)
+        return render_masks(photo, masks, include_preview=include_preview)
     except Exception as exc:
         log.warning("Cake segmentation failed (%s)", type(exc).__name__)
         fail(503, "Cake segmentation is unavailable. Use manual crop.")
