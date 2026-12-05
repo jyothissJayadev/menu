@@ -192,11 +192,13 @@ async function scanCakePhoto(file, mode, signal) {
     60000
   );
   const data = await response.json().catch(() => null);
-  signal?.throwIfAborted();
+  signal?.throwIfAborted?.();
   if (!response.ok || !Array.isArray(data?.cakes)) {
-    throw new Error(response.status < 500 && response.status !== 404 && data?.error
+    const error = new Error(response.status < 500 && response.status !== 404 && data?.error
       ? data.error
       : "Cake outlines are unavailable. You can still search with the original photo.");
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -205,8 +207,20 @@ export function segmentCakePhoto(file, signal) {
   return scanCakePhoto(file, "segment", signal);
 }
 
-export function scanLiveCake(file, signal) {
-  return scanCakePhoto(file, "live", AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+export async function scanLiveCake(file, signal, mode) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal.aborted) cancel();
+  signal.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("The scan timed out. Try scanning again.", "TimeoutError"));
+  }, 60000);
+  try {
+    return await scanCakePhoto(file, mode, controller.signal);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 export function maskedCakeFile(cake) {

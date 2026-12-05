@@ -54,6 +54,7 @@ export function LiveCakeSearch() {
     let previous;
     let lastSent;
     let waitingSince = null;
+    let scanMode = "live";
 
     function schedule() {
       if (!controller.signal.aborted) timer = window.setTimeout(scan, SAMPLE_INTERVAL);
@@ -62,6 +63,16 @@ export function LiveCakeSearch() {
     function readSample() {
       sampler.drawImage(video, 0, 0, sample.width, sample.height);
       return sampler.getImageData(0, 0, sample.width, sample.height).data;
+    }
+
+    async function requestScan(blob) {
+      try {
+        return await scanLiveCake(blob, controller.signal, scanMode);
+      } catch (error) {
+        if (scanMode !== "live" || error.status !== 404 || controller.signal.aborted) throw error;
+        scanMode = "segment";
+        return scanLiveCake(blob, controller.signal, scanMode);
+      }
     }
 
     async function scan() {
@@ -108,7 +119,7 @@ export function LiveCakeSearch() {
         const blob = await new Promise(resolve => frame.toBlob(resolve, "image/jpeg", 0.85));
         if (controller.signal.aborted) return;
         if (!blob) throw new Error("Couldn't capture a frame. Try scanning again.");
-        const data = await scanLiveCake(blob, controller.signal);
+        const data = await requestScan(blob);
         if (controller.signal.aborted || rescan.current) return;
         if (document.hidden || difference(current, readSample()) >= STALE_OUTLINE_THRESHOLD) {
           lastSent = null;
