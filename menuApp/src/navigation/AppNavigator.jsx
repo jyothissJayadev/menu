@@ -1,120 +1,284 @@
 // src/navigation/AppNavigator.jsx
-import React from 'react';
-import { StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, concentricRadius, TYPE } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { BlurTargetProvider } from '../context/BlurTargetContext';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
+import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 
-import { OrdersScreen } from '../screens/OrdersScreen';
-import { MenuManagementScreen } from '../screens/MenuManagementScreen';
-import { AnalyticsScreen } from '../screens/AnalyticsScreen';
-import { HistoryScreen } from '../screens/HistoryScreen';
+import { KitchenScreen } from '../screens/KitchenScreen';
+import { OrdersHubScreen } from '../screens/OrdersHubScreen';
+import { EditScreen } from '../screens/EditScreen';
+import { AccountScreen } from '../screens/AccountScreen';
 
 const Tab = createBottomTabNavigator();
 
-export const AppNavigator = () => {
-  const { stats } = useApp();
+const TAB_BAR_PADDING = 5;
+const INNER_PILL_RADIUS = 25;
+const OUTER_BAR_RADIUS = concentricRadius(INNER_PILL_RADIUS, TAB_BAR_PADDING);
+
+const TAB_META = {
+  Kitchen: { label: 'Kitchen', activeIcon: 'flame', icon: 'flame-outline' },
+  Orders: { label: 'Orders', activeIcon: 'receipt', icon: 'receipt-outline' },
+  Edit: { label: 'Catalog', activeIcon: 'layers', icon: 'layers-outline' },
+  Account: { label: 'Account', activeIcon: 'person-circle', icon: 'person-circle-outline' },
+};
+
+const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
   const insets = useSafeAreaInsets();
-  const bottomPadding = insets.bottom > 0 ? insets.bottom + 10 : Platform.OS === 'ios' ? 28 : 20;
-  const tabBarHeight = 58 + bottomPadding;
+  const { reducedMotion } = useAccessibilityPrefs();
+  const [layouts, setLayouts] = useState({});
+
+  const indicatorX = useSharedValue(0);
+  const indicatorW = useSharedValue(0);
+
+  const activeKey = state.routes[state.index]?.key;
+
+  useEffect(() => {
+    const activeLayout = layouts[activeKey];
+    if (!activeLayout) return;
+
+    if (reducedMotion || indicatorW.get() === 0) {
+      indicatorX.set(activeLayout.x);
+      indicatorW.set(activeLayout.width);
+      return;
+    }
+
+    indicatorX.set(
+      withSpring(activeLayout.x, {
+        duration: 280,
+        dampingRatio: 0.86,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+    indicatorW.set(
+      withSpring(activeLayout.width, {
+        duration: 280,
+        dampingRatio: 0.86,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+  }, [activeKey, layouts, reducedMotion, indicatorX, indicatorW]);
+
+  const indicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: indicatorX.get() }],
+    width: indicatorW.get(),
+    opacity: indicatorW.get() > 0 ? 1 : 0,
+  }));
+
+  const bottomOffset = Math.max(insets.bottom, 12);
 
   return (
-    <NavigationContainer>
-      <Tab.Navigator
-        screenOptions={({ route }) => ({
-          headerShown: false,
-          tabBarActiveTintColor: COLORS.primary,
-          tabBarInactiveTintColor: COLORS.textLight,
-          tabBarStyle: [
-            styles.tabBar,
-            {
-              height: tabBarHeight,
-              paddingBottom: bottomPadding,
-            },
-          ],
-          tabBarLabelStyle: styles.tabLabel,
-          tabBarItemStyle: styles.tabItem,
-          tabBarIcon: ({ focused, color, size }) => {
-            let iconName;
-
-            if (route.name === 'Orders') {
-              iconName = focused ? 'receipt' : 'receipt-outline';
-            } else if (route.name === 'Menu') {
-              iconName = focused ? 'gift' : 'gift-outline';
-            } else if (route.name === 'Analytics') {
-              iconName = focused ? 'stats-chart' : 'stats-chart-outline';
-            } else if (route.name === 'History') {
-              iconName = focused ? 'people' : 'people-outline';
-            }
-
-            return <Ionicons name={iconName} size={22} color={color} />;
-          },
-        })}
+    <View
+      pointerEvents="box-none"
+      style={[styles.floatingDockWrap, { bottom: bottomOffset }]}
+    >
+      <LiquidGlassSurface
+        radius={OUTER_BAR_RADIUS}
+        intensity={78}
+        tone="light"
+        style={styles.barShell}
+        contentStyle={styles.barInner}
       >
-        <Tab.Screen
-          name="Orders"
-          component={OrdersScreen}
-          options={{
-            tabBarLabel: 'Orders',
-            tabBarBadge: stats.pendingCount > 0 ? stats.pendingCount : undefined,
-            tabBarBadgeStyle: styles.badgeStyle,
-          }}
-        />
+        <View style={styles.tabsRow}>
+          {/* Sliding Liquid Glass active pill */}
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.activePill, indicatorStyle]}
+          />
 
-        <Tab.Screen
-          name="Menu"
-          component={MenuManagementScreen}
-          options={{
-            tabBarLabel: 'Menu',
-          }}
-        />
+          {state.routes.map((route, index) => {
+            const isFocused = state.index === index;
+            const meta = TAB_META[route.name] || {
+              label: route.name,
+              activeIcon: 'ellipse',
+              icon: 'ellipse-outline',
+            };
+            const showBadge = route.name === 'Orders' && pendingCount > 0;
 
-        <Tab.Screen
-          name="Analytics"
-          component={AnalyticsScreen}
-          options={{
-            tabBarLabel: 'Analytics',
-          }}
-        />
+            const handlePress = () => {
+              const event = navigation.emit({
+                type: 'tabPress',
+                target: route.key,
+                canPreventDefault: true,
+              });
+              if (!isFocused && !event.defaultPrevented) {
+                Haptics.selectionAsync().catch(() => {});
+                navigation.navigate(route.name);
+              }
+            };
 
-        <Tab.Screen
-          name="History"
-          component={HistoryScreen}
-          options={{
-            tabBarLabel: 'History',
+            const handleLongPress = () => {
+              navigation.emit({
+                type: 'tabLongPress',
+                target: route.key,
+              });
+            };
+
+            return (
+              <Pressable
+                key={route.key}
+                onLayout={(e) => {
+                  const { x, width } = e.nativeEvent.layout;
+                  setLayouts((prev) => {
+                    const prevLayout = prev[route.key];
+                    if (prevLayout && prevLayout.x === x && prevLayout.width === width) {
+                      return prev;
+                    }
+                    return { ...prev, [route.key]: { x, width } };
+                  });
+                }}
+                onPress={handlePress}
+                onLongPress={handleLongPress}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isFocused }}
+                accessibilityLabel={
+                  showBadge ? `${meta.label}, ${pendingCount} pending` : meta.label
+                }
+                pressRetentionOffset={16}
+                style={styles.tabBtn}
+              >
+                <View style={styles.iconBox}>
+                  <Ionicons
+                    name={isFocused ? meta.activeIcon : meta.icon}
+                    size={21}
+                    color={isFocused ? COLORS.primary : COLORS.textSecondary}
+                  />
+                  {showBadge && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>
+                        {pendingCount > 99 ? '99+' : pendingCount}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.tabLabel, isFocused && styles.tabLabelActive]}
+                >
+                  {meta.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </LiquidGlassSurface>
+    </View>
+  );
+};
+
+export const AppNavigator = () => {
+  const { stats } = useApp();
+
+  return (
+    <BlurTargetProvider>
+      <NavigationContainer>
+        <Tab.Navigator
+          tabBar={(props) => (
+            <FloatingLiquidTabBar {...props} pendingCount={stats.pendingCount} />
+          )}
+          screenOptions={{
+            headerShown: false,
+            animation: 'none',
           }}
-        />
-      </Tab.Navigator>
-    </NavigationContainer>
+        >
+          <Tab.Screen name="Orders" component={OrdersHubScreen} />
+          <Tab.Screen name="Kitchen" component={KitchenScreen} />
+          <Tab.Screen name="Edit" component={EditScreen} />
+          <Tab.Screen name="Account" component={AccountScreen} />
+        </Tab.Navigator>
+      </NavigationContainer>
+    </BlurTargetProvider>
   );
 };
 
 const styles = StyleSheet.create({
-  tabBar: {
-    backgroundColor: COLORS.surface,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
-    paddingTop: 10,
-    ...SHADOWS.md,
+  floatingDockWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 50,
+  },
+  barShell: {
+    width: '100%',
+    maxWidth: 420,
+  },
+  barInner: {
+    padding: TAB_BAR_PADDING,
+  },
+  tabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  activePill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: INNER_PILL_RADIUS,
+    backgroundColor: 'rgba(62, 15, 141, 0.11)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.75)',
+  },
+  tabBtn: {
+    flex: 1,
+    minHeight: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+    borderRadius: INNER_PILL_RADIUS,
+    gap: 2,
+    zIndex: 1,
+  },
+  iconBox: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 28,
+    height: 24,
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -10,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    backgroundColor: COLORS.primary,
+    borderWidth: 1.5,
+    borderColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    ...TYPE.tabular,
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.textWhite,
   },
   tabLabel: {
     fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    letterSpacing: 0.1,
+  },
+  tabLabelActive: {
     fontWeight: '700',
-    marginTop: 2,
-  },
-  tabItem: {
-    paddingVertical: 2,
-  },
-  badgeStyle: {
-    backgroundColor: COLORS.accent,
-    color: COLORS.textWhite,
-    fontSize: 10,
-    fontWeight: '800',
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
+    color: COLORS.primary,
   },
 });

@@ -3,6 +3,7 @@ import React, { createContext, useContext, useState, useMemo, useEffect, useCall
 import { Alert, Platform } from 'react-native';
 import * as api from '../services/api';
 import { ENV } from '../config/env';
+import { useToast } from './ToastContext';
 
 const AppContext = createContext();
 const shopDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -13,9 +14,36 @@ function reportActionError(message) {
 }
 
 export const AppProvider = ({ children, signOut }) => {
+  const { showToast } = useToast();
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [orders, setOrders] = useState([]);
+  const [{ orders, batches }, setBoard] = useState({ orders: [], batches: [] });
+  const [lastSync, setLastSync] = useState(Date.now);
+  const revision = React.useRef(-1);
+  const refreshBoard = useCallback(async () => {
+    try {
+      const board = await api.getBoard(revision.current);
+      setLastSync(Date.now());
+      if (board.orders && board.revision > revision.current) {
+        revision.current = board.revision;
+        setBoard(board);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const stock = useMemo(() => {
+    const counts = new Map();
+    for (const b of batches) {
+      for (const key of [b.itemId, JSON.stringify([b.itemId, b.variant])]) {
+        counts.set(key, (counts.get(key) || 0) + b.available);
+      }
+    }
+    return (id, variant) => counts.get(variant === undefined ? id : JSON.stringify([id, variant])) || 0;
+  }, [batches]);
+  const [currentUser, setCurrentUser] = useState(() => api.getCurrentUser());
   const [loading, setLoading] = useState(true);
   const [activeStatusFilter, setActiveStatusFilter] = useState('all');
   const [isLiveConnected, setIsLiveConnected] = useState(false);
@@ -60,13 +88,14 @@ export const AppProvider = ({ children, signOut }) => {
 
   const refreshData = useCallback(async (isActive = () => true) => {
     if (!api.hasStaffSession()) return false;
-    const [menuData, liveOrders] = await Promise.all([api.getMenu(), api.getOrders()]);
+    const latestUser = api.getCurrentUser();
+    if (latestUser) setCurrentUser(latestUser);
+    const [menuData, liveOrders] = await Promise.all([api.getMenu(), refreshBoard()]);
     if (!isActive()) return false;
     if (Array.isArray(menuData?.categories)) setCategories(menuData.categories);
     if (Array.isArray(menuData?.allItems)) setItems(menuData.allItems);
-    if (Array.isArray(liveOrders)) setOrders(liveOrders);
-    return Boolean(menuData) && Array.isArray(liveOrders);
-  }, []);
+    return Boolean(menuData) && liveOrders;
+  }, [refreshBoard]);
 
   useEffect(() => {
     let mounted = true;
@@ -81,10 +110,8 @@ export const AppProvider = ({ children, signOut }) => {
           orderPolls = 0;
           ready = await refreshData(() => mounted);
         } else {
-          const latest = await api.getOrders();
+          ready = await refreshBoard();
           orderPolls += 1;
-          if (mounted && Array.isArray(latest)) setOrders(latest);
-          ready = Array.isArray(latest);
         }
       } finally {
         polling = false;
@@ -98,7 +125,7 @@ export const AppProvider = ({ children, signOut }) => {
       mounted = false;
       clearInterval(interval);
     };
-  }, [refreshData]);
+  }, [refreshData, refreshBoard]);
 
   /**
    * Manually check server health and reconnect
@@ -137,31 +164,58 @@ export const AppProvider = ({ children, signOut }) => {
     }
   };
 
-  const updateOrderStatus = async (orderId, status, reason) => {
+  const STATUS_TOASTS = {
+    pending: 'Order moved to Pending',
+    cooking: 'Order moved to Cooking',
+    ready: 'Order marked as Ready',
+    delivered: 'Order marked as Delivered',
+    cancelled: 'Order cancelled',
+  };
+
+  const updateOrderStatus = async (orderId, status, reason, customToast) => {
     const saved = await api.updateOrderStatus(orderId, status, reason);
-    if (saved) setOrders((prev) => prev.map((order) => order._id === orderId ? saved : order));
-    else if (api.hasStaffSession()) reportActionError('The order status was not saved. Please try again.');
+    if (saved) {
+      await refreshBoard();
+      showToast(
+        customToast || STATUS_TOASTS[status] || 'Order updated',
+        status === 'cancelled' ? 'info' : 'success'
+      );
+    } else if (api.hasStaffSession()) {
+      reportActionError('The order status was not saved. Please try again.');
+    }
     return saved;
   };
 
   const revertOrderStatus = async (orderId) => {
     const order = orders.find((entry) => entry._id === orderId);
     if (!order) return;
-    const previous = { completed: 'cooking', served: 'cooking', delivered: 'completed' };
-    return updateOrderStatus(orderId, previous[order.status] || 'pending');
+    const previous = { ready: 'cooking', delivered: 'ready' };
+    const target = previous[order.status] || 'pending';
+    return updateOrderStatus(
+      orderId,
+      target,
+      undefined,
+      `Order reverted to ${target.charAt(0).toUpperCase() + target.slice(1)}`
+    );
   };
 
   const cancelOrder = (orderId, reason) => updateOrderStatus(orderId, 'cancelled', reason);
 
   const createNewOrder = async (orderData) => {
     const created = await api.createOrder(orderData);
-    if (created) setOrders((prev) => [created, ...prev.filter((order) => order._id !== created._id)]);
+    if (created) {
+      await refreshBoard();
+      showToast('Order created successfully');
+    }
     return created;
   };
 
   const updateOrderDetails = async (orderId, orderData) => {
     const updated = await api.updateOrder(orderId, orderData);
-    if (updated) setOrders((prev) => prev.map((order) => (order._id === orderId ? updated : order)));
+    if (updated) {
+      await refreshBoard();
+      showToast('Order updated successfully');
+    }
     return updated;
   };
 
@@ -171,28 +225,32 @@ export const AppProvider = ({ children, signOut }) => {
     return saved;
   };
 
-  const addItem = (fields, categoryName) =>
-    refreshAfterSave(api.createMenuItem({ ...fields, categoryName }));
+  const addItem = async (fields, categoryName) => {
+    const saved = await refreshAfterSave(api.createMenuItem({ ...fields, categoryName }));
+    if (saved) showToast('Menu item added');
+    return saved;
+  };
 
-  const updateItem = (itemId, fields, categoryName) =>
-    refreshAfterSave(api.updateMenuItem(itemId, { ...fields, categoryName }));
+  const updateItem = async (itemId, fields, categoryName, silentToast = false) => {
+    const saved = await refreshAfterSave(api.updateMenuItem(itemId, { ...fields, categoryName }));
+    if (saved && !silentToast) showToast('Menu item updated');
+    return saved;
+  };
 
   const deleteItem = async (itemId) => {
     const saved = await refreshAfterSave(api.deleteMenuItem(itemId));
-    if (!saved && api.hasStaffSession()) reportActionError('The item was not deleted. Please try again.');
-  };
-
-  const toggleItemAvailability = async (itemId) => {
-    const target = items.find((item) => item._id === itemId);
-    if (!target) return;
-    const saved = await updateItem(itemId, { available: target.available === false });
-    if (!saved && api.hasStaffSession()) reportActionError('Availability was not saved. Please try again.');
+    if (saved) showToast('Menu item deleted');
+    else if (api.hasStaffSession()) reportActionError('The item was not deleted. Please try again.');
   };
 
   const reorderCategories = async (ordered) => {
     const saved = await api.reorderCategories(ordered.map((category) => category._id));
-    if (Array.isArray(saved?.categories)) setCategories(saved.categories);
-    else if (api.hasStaffSession()) reportActionError('Category order was not saved. Please try again.');
+    if (Array.isArray(saved?.categories)) {
+      setCategories(saved.categories);
+      showToast('Category order updated');
+    } else if (api.hasStaffSession()) {
+      reportActionError('Category order was not saved. Please try again.');
+    }
   };
 
   const todayKey = shopDate.format(new Date());
@@ -203,7 +261,7 @@ export const AppProvider = ({ children, signOut }) => {
 
   const stats = useMemo(() => {
     const completedToday = todayOrders.filter((order) =>
-      ['completed', 'served', 'delivered'].includes(order.status)
+      ['ready', 'completed', 'served', 'delivered'].includes(order.status)
     );
     const total = completedToday.reduce((sum, order) => sum + (order.total || 0), 0);
     const durations = completedToday.filter((order) => order.durationMinutes > 0).map((order) => order.durationMinutes);
@@ -212,7 +270,7 @@ export const AppProvider = ({ children, signOut }) => {
       totalOrdersToday: completedToday.length,
       pendingCount: orders.filter((order) => order.status === 'pending').length,
       cookingCount: orders.filter((order) => ['cooking', 'preparing'].includes(order.status)).length,
-      completedCount: orders.filter((order) => ['completed', 'served'].includes(order.status)).length,
+      completedCount: orders.filter((order) => ['ready', 'completed', 'served'].includes(order.status)).length,
       deliveredCount: orders.filter((order) => order.status === 'delivered').length,
       averageOrderValue: completedToday.length ? Math.round(total / completedToday.length) : 0,
       avgPrepTimeMinutes: durations.length ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0,
@@ -251,6 +309,8 @@ export const AppProvider = ({ children, signOut }) => {
 
   const value = {
     signOut,
+    currentUser,
+    setCurrentUser,
     isLiveConnected,
     isServerConnected,
     isCheckingConnection,
@@ -262,7 +322,7 @@ export const AppProvider = ({ children, signOut }) => {
     refreshData,
     categories,
     items,
-    orders,
+    orders, batches, stock, refreshBoard, lastSync,
     customers: derivedCustomers,
     todayOrders,
     activeStatusFilter,
@@ -276,7 +336,6 @@ export const AppProvider = ({ children, signOut }) => {
     updateItem,
     deleteItem,
     reorderCategories,
-    toggleItemAvailability,
     stats,
   };
 

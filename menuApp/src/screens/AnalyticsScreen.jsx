@@ -11,11 +11,13 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurTargetView } from 'expo-blur';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { useScreenBlurTarget } from '../context/BlurTargetContext';
 import { Header } from '../components/Header';
 
-const COMPLETED_STATUSES = ['completed', 'served', 'delivered'];
+const COMPLETED_STATUSES = ['ready', 'completed', 'served', 'delivered'];
 
 const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata',
@@ -185,8 +187,9 @@ const AnalyticsDateModal = ({ visible, selectedISO, todayISO, onClose, onSelect 
   );
 };
 
-export const AnalyticsScreen = () => {
+export const AnalyticsScreen = ({ embedded = false }) => {
   const { orders, items, categories } = useApp();
+  const blurTargetRef = useScreenBlurTarget();
   const todayISO = IST_DATE_FMT.format(new Date());
   const [todayYear, todayMonth] = todayISO.split('-').map(Number);
 
@@ -258,7 +261,7 @@ export const AnalyticsScreen = () => {
       ? Math.round(durations.reduce((sum, v) => sum + v, 0) / durations.length)
       : 0;
     const readyCount = completedOrdersInRange.filter((o) =>
-      ['completed', 'served'].includes(o.status)
+      ['ready', 'completed', 'served'].includes(o.status)
     ).length;
     const deliveredCount = completedOrdersInRange.filter((o) => o.status === 'delivered').length;
 
@@ -445,11 +448,14 @@ export const AnalyticsScreen = () => {
     }
   };
 
-  return (
-    <SafeAreaView style={styles.safeArea}>
-      <Header />
+  const Wrapper = embedded ? View : SafeAreaView;
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+  return (
+    <Wrapper style={[styles.safeArea, embedded && styles.safeAreaEmbedded]}>
+      {!embedded && <Header />}
+
+      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* Period Filter Switcher */}
         <View style={styles.periodCard}>
           <View style={styles.segmentRow}>
@@ -672,6 +678,7 @@ export const AnalyticsScreen = () => {
           </View>
         </View>
       </ScrollView>
+      </BlurTargetView>
 
       <AnalyticsDateModal
         visible={dateModalOpen}
@@ -680,7 +687,7 @@ export const AnalyticsScreen = () => {
         onClose={() => setDateModalOpen(false)}
         onSelect={setSelectedDateISO}
       />
-    </SafeAreaView>
+    </Wrapper>
   );
 };
 
@@ -689,9 +696,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  safeAreaEmbedded: {
+    backgroundColor: 'transparent',
+  },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 112,
   },
   periodCard: {
     backgroundColor: COLORS.surface,
@@ -1079,7 +1089,7 @@ const styles = StyleSheet.create({
   dayTextDisabled: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#BEAECF',
+    color: COLORS.disabled,
   },
   dayTextToday: {
     color: COLORS.primaryDark,

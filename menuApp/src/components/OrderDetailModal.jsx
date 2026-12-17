@@ -1,41 +1,48 @@
 // src/components/OrderDetailModal.jsx
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  Modal,
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Linking,
   Alert,
+  Linking,
   Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, FONTS, SHADOWS } from '../theme/colors';
+import { COLORS, TYPE } from '../theme/colors';
 import { StatusBadge } from './StatusBadge';
 import { useApp } from '../context/AppContext';
+import { LiquidFilterSheet } from './LiquidFilterSheet';
+import { PressableScale } from './PressableScale';
 
 export const OrderDetailModal = ({ order, visible, onClose, onEdit }) => {
   const { updateOrderStatus, revertOrderStatus, cancelOrder } = useApp();
+  const [cachedOrder, setCachedOrder] = useState(order);
 
-  if (!order) return null;
+  if (order && cachedOrder !== order) setCachedOrder(order);
+
+  const activeOrder = order || cachedOrder;
+  if (!activeOrder) return null;
 
   const handleCall = () => {
-    if (order.phone) {
-      Linking.openURL(`tel:${order.phone}`).catch(() => {
-        if (Platform.OS === 'web') {
-          window.alert(`Customer phone: ${order.phone}`);
-        } else {
-          Alert.alert('Phone Number', order.phone);
-        }
-      });
-    }
+    if (!activeOrder.phone) return;
+    Linking.openURL(`tel:${activeOrder.phone}`).catch(() => {
+      if (Platform.OS === 'web') {
+        window.alert(`Customer phone: ${activeOrder.phone}`);
+      } else {
+        Alert.alert('Phone Number', activeOrder.phone);
+      }
+    });
   };
 
   const handleCancel = () => {
     const doCancel = async () => {
-      if (await cancelOrder(order._id, 'Cancelled via staff app')) onClose();
+      if (await cancelOrder(activeOrder._id, 'Cancelled via staff app')) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        onClose();
+      }
     };
 
     if (Platform.OS === 'web') {
@@ -55,365 +62,329 @@ export const OrderDetailModal = ({ order, visible, onClose, onEdit }) => {
   };
 
   const handleRevert = async () => {
-    if (await revertOrderStatus(order._id)) onClose();
+    if (await revertOrderStatus(activeOrder._id)) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      onClose();
+    }
   };
 
   const changeStatus = async (status) => {
-    if (await updateOrderStatus(order._id, status)) onClose();
+    if (await updateOrderStatus(activeOrder._id, status)) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      onClose();
+    }
   };
 
   const getRevertTarget = () => {
-    if (order.status === 'cooking') return 'Pending';
-    if (order.status === 'completed') return 'Cooking';
-    if (order.status === 'delivered') return 'Ready';
-    if (order.status === 'cancelled') return 'Reopen (Pending)';
+    if (activeOrder.status === 'cooking') return 'Pending';
+    if (activeOrder.status === 'ready' && activeOrder.canUndoPreparation !== false) return 'Cooking';
+    if (activeOrder.status === 'delivered') return 'Ready';
+    if (activeOrder.status === 'cancelled') return 'Open';
     return null;
   };
 
   const revertTarget = getRevertTarget();
 
-  const formattedDate = new Date(order.startTime).toLocaleTimeString([], {
+  const formattedTime = new Date(activeOrder.startTime).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
   });
+  const formattedDate = new Date(activeOrder.startTime).toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  const orderLabel = `Order #${activeOrder.orderNumber || activeOrder.orderNo?.replace('ORD-', '') || '101'}`;
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent={true}
-      onRequestClose={onClose}
-    >
-      <View style={styles.overlay}>
-        <View style={styles.sheetContainer}>
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <View style={styles.orderIdentRow}>
-                <Text style={styles.orderBadgeText}>
-                  Order #{order.orderNumber || order.orderNo?.replace('ORD-', '') || '101'}
-                </Text>
+    <LiquidFilterSheet
+      visible={visible && Boolean(order)}
+      onClose={onClose}
+      title={orderLabel}
+      subtitle={`${formattedTime} · ${formattedDate}`}
+      maxHeightRatio={0.86}
+      headerRight={
+        <View style={styles.headerBadges}>
+          {onEdit && (
+            <PressableScale
+              style={styles.editBtn}
+              haptic="light"
+              onPress={() => {
+                onClose();
+                onEdit(activeOrder);
+              }}
+              accessibilityLabel="Edit order details"
+            >
+              <Ionicons name="create-outline" size={14} color={COLORS.primaryDark} />
+              <Text style={styles.editBtnText}>Edit</Text>
+            </PressableScale>
+          )}
+          <StatusBadge status={activeOrder.status} size="small" />
+        </View>
+      }
+      footer={
+        <View style={styles.footerContainer}>
+          <View style={styles.actionsFooter}>
+            {activeOrder.status === 'pending' && (
+              <>
+                <PressableScale
+                  containerStyle={{ flex: 1 }}
+                  style={[styles.actionBtn, styles.rejectBtn]}
+                  haptic="light"
+                  onPress={handleCancel}
+                  accessibilityLabel="Reject order"
+                >
+                  <Ionicons name="close" size={16} color={COLORS.danger} />
+                  <Text style={styles.rejectBtnText}>Reject</Text>
+                </PressableScale>
+
+                <PressableScale
+                  containerStyle={{ flex: 1 }}
+                  style={[styles.actionBtn, styles.primaryActionBtn]}
+                  haptic="light"
+                  onPress={() => changeStatus('cooking')}
+                  accessibilityLabel="Accept and start cooking"
+                >
+                  <Ionicons name="flame" size={16} color={COLORS.textWhite} />
+                  <Text style={styles.primaryActionBtnText}>Accept &amp; Cook</Text>
+                </PressableScale>
+              </>
+            )}
+
+            {activeOrder.status === 'cooking' && (
+              <PressableScale
+                containerStyle={{ flex: 1 }}
+                style={[styles.actionBtn, styles.readyActionBtn]}
+                haptic="light"
+                onPress={() => changeStatus(activeOrder.pendingQty ? 'cooking' : 'ready')}
+                accessibilityLabel={activeOrder.pendingQty ? 'Start remaining' : 'Mark ready'}
+              >
+                <Ionicons name="checkmark-done" size={18} color={COLORS.textWhite} />
+                <Text style={styles.primaryActionBtnText}>{activeOrder.pendingQty ? 'Start remaining' : 'Mark Ready'}</Text>
+              </PressableScale>
+            )}
+
+            {activeOrder.status === 'ready' && (
+              <PressableScale
+                containerStyle={{ flex: 1 }}
+                style={[styles.actionBtn, styles.deliverActionBtn]}
+                haptic="light"
+                onPress={() => changeStatus('delivered')}
+                accessibilityLabel="Complete delivery"
+              >
+                <Ionicons name="bag-check" size={18} color={COLORS.textWhite} />
+                <Text style={styles.primaryActionBtnText}>Mark Delivered</Text>
+              </PressableScale>
+            )}
+
+            {activeOrder.status === 'delivered' && (
+              <View style={styles.deliveredNotice}>
+                <Ionicons name="checkmark-circle" size={18} color={COLORS.success} />
+                <Text style={styles.deliveredNoticeText}>Order delivered</Text>
               </View>
-              <Text style={styles.orderTime}>
-                {formattedDate} • {new Date(order.startTime).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}
+            )}
+          </View>
+
+          {['cooking', 'ready'].includes(activeOrder.status) && (
+            <PressableScale style={styles.revertBtn} onPress={handleCancel} accessibilityLabel="Cancel order">
+              <Text style={styles.rejectBtnText}>Cancel order</Text>
+            </PressableScale>
+          )}
+          {revertTarget && (
+            <PressableScale
+              style={styles.revertBtn}
+              haptic="selection"
+              onPress={handleRevert}
+              accessibilityLabel={`Revert status to ${revertTarget}`}
+            >
+              <Ionicons name="arrow-undo-outline" size={14} color={COLORS.textSecondary} />
+              <Text style={styles.revertBtnText}>Revert to {revertTarget}</Text>
+            </PressableScale>
+          )}
+        </View>
+      }
+    >
+      <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
+        {/* Customer Details Card */}
+        <View style={styles.customerCard}>
+          <View style={styles.customerIconContainer}>
+            <Ionicons name="person" size={20} color={COLORS.primaryDark} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.customerName}>{activeOrder.customerName || activeOrder.name || 'Customer'}</Text>
+            <Text style={styles.customerPhone}>{activeOrder.phone}</Text>
+            <View style={styles.tableTag}>
+              <Ionicons name="calendar-outline" size={12} color={COLORS.primaryDark} />
+              <Text style={styles.tableText}>
+                {activeOrder.date ? `${activeOrder.date} · ${activeOrder.time || 'ASAP'}` : activeOrder.table || 'Today'}
               </Text>
             </View>
-            <View style={styles.headerRight}>
-              {onEdit && (
-                <TouchableOpacity
-                  style={styles.editBtn}
-                  onPress={() => {
-                    onClose();
-                    onEdit(order);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Edit order details"
-                >
-                  <Ionicons name="create-outline" size={14} color={COLORS.primaryDark} />
-                  <Text style={styles.editBtnText}>Edit</Text>
-                </TouchableOpacity>
-              )}
-              <StatusBadge status={order.status} />
-              <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-                <Ionicons name="close" size={20} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
           </View>
-
-          <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-            {/* Customer Details Card */}
-            <View style={styles.customerCard}>
-              <View style={styles.customerIconContainer}>
-                <Ionicons name="person" size={20} color={COLORS.primaryDark} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.customerName}>{order.customerName || order.name || 'Customer'}</Text>
-                <Text style={styles.customerPhone}>{order.phone}</Text>
-                <View style={styles.tableTag}>
-                  <Ionicons name="calendar-outline" size={12} color={COLORS.primaryDark} />
-                  <Text style={styles.tableText}>
-                    {order.date ? `${order.date} • ${order.time || 'ASAP'}` : (order.table || 'Today')}
-                  </Text>
-                </View>
-              </View>
-              <TouchableOpacity style={styles.callButton} onPress={handleCall}>
-                <Ionicons name="call" size={16} color={COLORS.textWhite} />
-                <Text style={styles.callButtonText}>Call</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Special Instructions / Message on Cake */}
-            {order.notes && (
-              <View style={styles.notesContainer}>
-                <View style={styles.notesHeader}>
-                  <Ionicons name="alert-circle" size={16} color={COLORS.primary} />
-                  <Text style={styles.notesTitle}>Special Request / Cake Inscription</Text>
-                </View>
-                <Text style={styles.notesText}>{order.notes}</Text>
-              </View>
-            )}
-
-            {/* Itemized Order List */}
-            <Text style={styles.sectionTitle}>Ordered Items ({order.items.length})</Text>
-            <View style={styles.itemsList}>
-              {order.items.map((item, index) => (
-                <View key={index} style={styles.itemRow}>
-                  <View style={styles.qtyBadge}>
-                    <Text style={styles.qtyText}>{item.qty}x</Text>
-                  </View>
-                  <View style={{ flex: 1, marginHorizontal: 10 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <Text style={styles.itemName}>{item.name}</Text>
-                      {item.variant ? (
-                        <View style={styles.variantTag}>
-                          <Text style={styles.variantTagText}>{item.variant}</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    {item.addons && item.addons.length > 0 && (
-                      <View style={styles.addonsWrapper}>
-                        {item.addons.map((ad, idx) => (
-                          <Text key={idx} style={styles.addonTag}>
-                            + {typeof ad === 'string' ? ad : ad.name}
-                          </Text>
-                        ))}
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.itemPrice}>₹{item.price * item.qty}</Text>
-                </View>
-              ))}
-            </View>
-
-            {/* Duration Tracking (if cooking or finished) */}
-            {order.durationMinutes && (
-              <View style={styles.durationCard}>
-                <Ionicons name="timer-outline" size={18} color={COLORS.info} />
-                <Text style={styles.durationText}>
-                  Kitchen Prep Duration: <Text style={{ fontWeight: '700' }}>{order.durationMinutes} minutes</Text>
-                </Text>
-              </View>
-            )}
-
-            {/* Total */}
-            <View style={styles.billBox}>
-              <Text style={styles.totalLabel}>Total</Text>
-              <Text style={styles.totalValue}>₹{order.total}</Text>
-            </View>
-          </ScrollView>
-
-          {/* Action Footer: Primary Progression Button + Small Revert Option */}
-          <View style={styles.footerContainer}>
-            <View style={styles.actionsFooter}>
-              {order.status === 'pending' && (
-                <>
-                  <TouchableOpacity
-                    style={[styles.actionBtn, styles.rejectBtn]}
-                    onPress={handleCancel}
-                  >
-                    <Ionicons name="close" size={16} color={COLORS.danger} />
-                    <Text style={styles.rejectBtnText}>Reject</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.actionBtn, styles.primaryActionBtn]}
-                    onPress={() => changeStatus('cooking')}
-                  >
-                    <Ionicons name="flame" size={16} color={COLORS.textWhite} />
-                    <Text style={styles.primaryActionBtnText}>Accept & Start Cooking</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-
-              {order.status === 'cooking' && (
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.readyActionBtn]}
-                  onPress={() => changeStatus('completed')}
-                >
-                  <Ionicons name="checkmark-done" size={18} color={COLORS.textWhite} />
-                  <Text style={styles.primaryActionBtnText}>Mark Ready / Baked</Text>
-                </TouchableOpacity>
-              )}
-
-              {order.status === 'completed' && (
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.deliverActionBtn]}
-                  onPress={() => changeStatus('delivered')}
-                >
-                  <Ionicons name="bag-check" size={18} color={COLORS.textWhite} />
-                  <Text style={styles.primaryActionBtnText}>Complete Delivery</Text>
-                </TouchableOpacity>
-              )}
-
-              {order.status === 'delivered' && (
-                <View style={styles.deliveredNotice}>
-                  <Ionicons name="checkmark-circle" size={18} color={COLORS.success} />
-                  <Text style={styles.deliveredNoticeText}>Order Delivered & Fulfilled</Text>
-                </View>
-              )}
-
-              {order.status === 'cancelled' && (
-                <View style={styles.cancelledNotice}>
-                  <Ionicons name="close-circle" size={18} color={COLORS.danger} />
-                  <Text style={styles.cancelledNoticeText}>Order Cancelled</Text>
-                </View>
-              )}
-            </View>
-
-            {/* Small Revert Option (only visible inside modal overlay) */}
-            {revertTarget && (
-              <TouchableOpacity
-                style={styles.smallRevertRow}
-                onPress={handleRevert}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="arrow-undo-outline" size={13} color={COLORS.textSecondary} />
-                <Text style={styles.smallRevertText}>
-                  ↩ Revert status to {revertTarget}
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
+          <PressableScale
+            style={styles.callButton}
+            haptic="light"
+            onPress={handleCall}
+            accessibilityLabel="Call customer"
+          >
+            <Ionicons name="call" size={15} color={COLORS.textWhite} />
+            <Text style={styles.callButtonText}>Call</Text>
+          </PressableScale>
         </View>
-      </View>
-    </Modal>
+
+        {!!activeOrder.pendingQty && activeOrder.status === 'cooking' && (
+          <Text style={styles.sectionTitle}>Start {activeOrder.pendingQty} remaining in Kitchen</Text>
+        )}
+        <Text style={styles.sectionTitle}>Order activity</Text>
+        {(activeOrder.history || []).map((entry, index) => (
+          <Text key={index} style={{ color: COLORS.textSecondary, marginBottom: 6 }}>
+            {entry.action} · {entry.status} · {entry.by} · {new Date(entry.at).toLocaleString()}
+          </Text>
+        ))}
+        {activeOrder.notes ? (
+          <View style={styles.notesContainer}>
+            <View style={styles.notesHeader}>
+              <Ionicons name="sparkles" size={15} color={COLORS.primary} />
+              <Text style={styles.notesTitle}>Cake inscription &amp; notes</Text>
+            </View>
+            <Text style={styles.notesText}>{activeOrder.notes}</Text>
+          </View>
+        ) : null}
+
+        <Text style={styles.sectionTitle}>Ordered items ({activeOrder.items.length})</Text>
+        <View style={styles.itemsList}>
+          {activeOrder.items.map((item, index) => (
+            <View key={index} style={styles.itemRow}>
+              <View style={styles.qtyBadge}>
+                <Text style={styles.qtyText}>{item.qty}×</Text>
+              </View>
+              <View style={{ flex: 1, marginHorizontal: 10 }}>
+                <View style={styles.itemNameLine}>
+                  <Text style={styles.itemName}>{item.name}</Text>
+                  {item.variant ? (
+                    <View style={styles.variantTag}>
+                      <Text style={styles.variantTagText}>{item.variant}</Text>
+                    </View>
+                  ) : null}
+                </View>
+                {item.addons && item.addons.length > 0 && (
+                  <View style={styles.addonsWrapper}>
+                    {item.addons.map((ad, idx) => (
+                      <Text key={idx} style={styles.addonTag}>
+                        + {typeof ad === 'string' ? ad : ad.name}
+                      </Text>
+                    ))}
+                  </View>
+                )}
+              </View>
+              <Text style={styles.itemPrice}>₹{item.price * item.qty}</Text>
+            </View>
+          ))}
+        </View>
+
+        {activeOrder.durationMinutes ? (
+          <View style={styles.durationCard}>
+            <Ionicons name="timer-outline" size={17} color={COLORS.info} />
+            <Text style={styles.durationText}>
+              Kitchen prep time: <Text style={{ fontWeight: '700' }}>{activeOrder.durationMinutes} min</Text>
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.billBox}>
+          <Text style={styles.totalLabel}>Total</Text>
+          <Text style={styles.totalValue}>₹{activeOrder.total}</Text>
+        </View>
+      </ScrollView>
+    </LiquidFilterSheet>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  sheetContainer: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '90%',
-    paddingBottom: Platform.OS === 'ios' ? 24 : 12,
-    ...SHADOWS.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
-  },
-  orderIdentRow: {
+  headerBadges: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-  },
-  orderBadgeText: {
-    fontFamily: FONTS.display,
-    fontSize: 20,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    letterSpacing: -0.3,
-  },
-  orderTime: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: COLORS.textSecondary,
-    marginTop: 3,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   editBtn: {
+    minHeight: 34,
+    paddingHorizontal: 10,
+    borderRadius: 17,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 10,
   },
   editBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
+    ...TYPE.caption,
     color: COLORS.primaryDark,
   },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: COLORS.surfaceAlt,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   body: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    maxHeight: 420,
   },
   customerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 14,
-    padding: 12,
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    padding: 14,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
     marginBottom: 12,
   },
   customerIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
   customerName: {
-    fontSize: 15,
-    fontWeight: '700',
+    ...TYPE.headline,
     color: COLORS.textPrimary,
   },
   customerPhone: {
-    fontSize: 12,
+    ...TYPE.footnote,
     color: COLORS.textSecondary,
-    marginTop: 1,
+    marginTop: 2,
+    ...TYPE.tabular,
   },
   tableTag: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
-    gap: 3,
+    gap: 5,
+    marginTop: 6,
   },
   tableText: {
-    fontSize: 11,
-    fontWeight: '600',
+    ...TYPE.caption,
     color: COLORS.primaryDark,
+    ...TYPE.tabular,
   },
   callButton: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 22,
+    backgroundColor: COLORS.primary,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.primary,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    gap: 5,
+    gap: 6,
   },
   callButtonText: {
-    fontSize: 12,
+    ...TYPE.footnote,
     fontWeight: '700',
     color: COLORS.textWhite,
   },
   notesContainer: {
-    backgroundColor: COLORS.primarySoft,
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 14,
     borderWidth: 1,
     borderColor: COLORS.primaryBorder,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   notesHeader: {
     flexDirection: 'row',
@@ -422,131 +393,126 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   notesTitle: {
-    fontSize: 12,
-    fontWeight: '700',
+    ...TYPE.caption,
     color: COLORS.primaryDark,
   },
   notesText: {
-    fontSize: 13,
+    ...TYPE.subhead,
     color: COLORS.textPrimary,
-    lineHeight: 18,
   },
   sectionTitle: {
-    fontSize: 14,
+    ...TYPE.footnote,
     fontWeight: '700',
-    color: COLORS.textPrimary,
+    color: COLORS.textSecondary,
     marginBottom: 8,
+    ...TYPE.tabular,
   },
   itemsList: {
     backgroundColor: COLORS.surface,
-    borderRadius: 12,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.borderLight,
   },
   qtyBadge: {
-    width: 28,
+    minWidth: 32,
     height: 28,
-    borderRadius: 6,
-    backgroundColor: COLORS.primaryLight,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    backgroundColor: COLORS.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   qtyText: {
-    fontSize: 12,
+    ...TYPE.footnote,
     fontWeight: '800',
     color: COLORS.primaryDark,
+    ...TYPE.tabular,
+  },
+  itemNameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
   },
   itemName: {
-    fontSize: 14,
+    ...TYPE.subhead,
     fontWeight: '600',
     color: COLORS.textPrimary,
   },
   variantTag: {
-    backgroundColor: COLORS.primaryLight,
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderWidth: 1,
-    borderColor: COLORS.primaryBorderStrong,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
+    borderColor: COLORS.border,
   },
   variantTagText: {
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 11,
+    fontWeight: '700',
     color: COLORS.primaryDark,
   },
   addonsWrapper: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 4,
+    gap: 6,
     marginTop: 4,
   },
   addonTag: {
-    fontSize: 11,
+    ...TYPE.caption,
     color: COLORS.textSecondary,
-    backgroundColor: COLORS.surfaceAlt,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
   },
   itemPrice: {
-    fontSize: 14,
+    ...TYPE.subhead,
     fontWeight: '700',
     color: COLORS.textPrimary,
+    ...TYPE.tabular,
   },
   durationCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.infoLight,
-    padding: 10,
-    borderRadius: 10,
     gap: 8,
-    marginBottom: 14,
+    backgroundColor: COLORS.infoLight,
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 12,
   },
   durationText: {
-    fontSize: 13,
+    ...TYPE.footnote,
     color: COLORS.info,
   },
   billBox: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    marginBottom: 16,
+    marginBottom: 8,
   },
   totalLabel: {
-    fontSize: 14,
-    fontWeight: '600',
+    ...TYPE.headline,
     color: COLORS.textSecondary,
-    letterSpacing: 0.3,
   },
   totalValue: {
-    fontFamily: FONTS.display,
-    fontSize: 22,
-    fontWeight: '700',
+    ...TYPE.title2,
     color: COLORS.primaryDark,
-    fontVariant: ['tabular-nums'],
+    ...TYPE.tabular,
   },
   footerContainer: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 6,
+    gap: 10,
   },
   actionsFooter: {
     flexDirection: 'row',
@@ -554,22 +520,20 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     flex: 1,
+    minHeight: 48,
+    borderRadius: 24,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 13,
-    borderRadius: 12,
     gap: 6,
-    ...SHADOWS.sm,
   },
   rejectBtn: {
-    flex: 0.35,
     backgroundColor: COLORS.dangerLight,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: COLORS.dangerBorder,
   },
   rejectBtnText: {
-    fontSize: 13,
+    ...TYPE.subhead,
     fontWeight: '700',
     color: COLORS.danger,
   },
@@ -577,58 +541,41 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
   },
   readyActionBtn: {
-    backgroundColor: COLORS.info,
-  },
-  deliverActionBtn: {
     backgroundColor: COLORS.success,
   },
+  deliverActionBtn: {
+    backgroundColor: COLORS.primaryDark,
+  },
   primaryActionBtnText: {
-    fontSize: 14,
+    ...TYPE.subhead,
     fontWeight: '700',
     color: COLORS.textWhite,
   },
   deliveredNotice: {
     flex: 1,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 12,
-    backgroundColor: COLORS.successLight,
-    borderRadius: 10,
     gap: 6,
+    backgroundColor: COLORS.successLight,
+    borderRadius: 22,
   },
   deliveredNoticeText: {
-    fontSize: 14,
+    ...TYPE.subhead,
     fontWeight: '700',
     color: COLORS.success,
   },
-  cancelledNotice: {
-    flex: 1,
+  revertBtn: {
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 12,
-    backgroundColor: COLORS.dangerLight,
-    borderRadius: 10,
     gap: 6,
   },
-  cancelledNoticeText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.danger,
-  },
-  smallRevertRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    marginTop: 6,
-    gap: 5,
-  },
-  smallRevertText: {
-    fontSize: 12,
+  revertBtnText: {
+    ...TYPE.footnote,
     fontWeight: '600',
     color: COLORS.textSecondary,
-    textDecorationLine: 'underline',
   },
 });

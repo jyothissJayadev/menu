@@ -7,22 +7,18 @@ import {
   Check,
   User,
   Phone,
-  Sparkles,
+  PenLine,
 } from "lucide-react";
-import { useCart } from "../context/CartContext";
+import { useCart } from "../context/useCart";
 import { createOrder } from "../api";
 import { AppHeader } from "../components/AppHeader";
 import { BookingDateTimeModal } from "../components/BookingDateTimeModal";
 
-const extract10Digits = (val) => {
-  if (!val) return "";
-  let digits = String(val).replace(/\D/g, "");
-  if (digits.length === 12 && digits.startsWith("91")) {
-    digits = digits.slice(2);
-  } else if (digits.length === 11 && digits.startsWith("0")) {
-    digits = digits.slice(1);
-  }
-  return digits.slice(0, 10);
+const normalizeMobile = (value) => {
+  const digits = value.replace(/[\s()+-]/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  return digits;
 };
 
 const isValidIndianMobile = (p) => /^[6-9]\d{9}$/.test(p);
@@ -34,7 +30,7 @@ const formatDisplayDate = (dateStr) => {
     const d = new Date(year, month - 1, day);
     const weekday = d.toLocaleDateString("en-IN", { weekday: "short" });
     const monthName = d.toLocaleDateString("en-IN", { month: "short" });
-    return `${weekday} ${day}-${monthName}`;
+    return `${weekday} ${day} ${monthName}`;
   } catch {
     return dateStr;
   }
@@ -46,13 +42,14 @@ export const CheckoutPage = () => {
   const navigate = useNavigate();
 
   const [name, setName] = useState(customerDetails.name || "");
-  const [phone, setPhone] = useState(() => extract10Digits(customerDetails.phone || ""));
+  const [phone, setPhone] = useState(() => normalizeMobile(String(customerDetails.phone || "")));
   const [pickupMode, setPickupMode] = useState(""); // "" | "now" | "schedule"
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedTime, setSelectedTime] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [notes, setNotes] = useState(customerDetails.notes || "");
   const [focusedField, setFocusedField] = useState(null);
+  const [requestId] = useState(() => Date.now() + "-" + Math.random().toString(36).slice(2));
   const [isPlacing, setIsPlacing] = useState(false);
   const [validationError, setValidationError] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -64,7 +61,7 @@ export const CheckoutPage = () => {
   };
 
   const handlePhoneChange = (raw) => {
-    const cleaned = extract10Digits(raw);
+    const cleaned = normalizeMobile(raw);
     setPhone(cleaned);
     if (validationError) setValidationError(null);
     setCustomerDetails((prev) => ({
@@ -100,23 +97,23 @@ export const CheckoutPage = () => {
   const handleConfirmOrder = async (e) => {
     e.preventDefault();
     if (cart.length === 0) {
-      setValidationError("Your cart is empty. Please add cakes to place an order.");
+      setValidationError("Your cake box is empty. Add at least one cake before placing an order.");
       return;
     }
     if (!name.trim()) {
-      setValidationError("Please enter your name.");
+      setValidationError("Enter your name so our counter team knows who is picking up.");
       return;
     }
     if (!phone.trim() || !isValidIndianMobile(phone)) {
-      setValidationError("Please enter a valid 10-digit Indian mobile number.");
+      setValidationError("Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.");
       return;
     }
     if (!pickupMode) {
-      setValidationError("Please choose Now or Schedule for pickup.");
+      setValidationError("Choose Today for immediate pickup or Schedule to pick a date and time.");
       return;
     }
     if (pickupMode === "schedule" && (!selectedDate || !selectedTime)) {
-      setValidationError("Please select your pickup date and time.");
+      setValidationError("Select both a pickup date and time.");
       return;
     }
 
@@ -129,6 +126,7 @@ export const CheckoutPage = () => {
       const resolvedTime = pickupMode === "now" ? "ASAP" : selectedTime;
 
       const payload = {
+        requestId,
         name: name.trim(),
         phone: `+91 ${phone.trim()}`,
         date: resolvedDate,
@@ -157,7 +155,7 @@ export const CheckoutPage = () => {
         navigate(`/order/${createdOrder._id}`, { replace: true });
       }
     } catch (err) {
-      const msg = err.message || "Failed to place order. Please try again.";
+      const msg = err.message || "Couldn't place your order. Please try again.";
       setErrorMessage(msg);
       setIsPlacing(false);
     }
@@ -170,106 +168,106 @@ export const CheckoutPage = () => {
   const pickupActive = pickupMode === "now" || hasScheduledSlot;
   const pickupDisplay =
     pickupMode === "now"
-      ? "Today • ASAP"
+      ? "Today, as soon as ready"
       : hasScheduledSlot
-      ? `${formatDisplayDate(selectedDate)} • ${selectedTime}`
+      ? `${formatDisplayDate(selectedDate)} at ${selectedTime}`
       : "";
 
   return (
-    <div className="min-h-screen bg-canvas text-foreground pb-8">
+    <div className="min-h-screen bg-canvas text-foreground pb-12">
       <AppHeader
-        title="Checkout"
-        subtitle="Lavino Cake Studio • Pickup Order"
+        title="Pickup details"
+        subtitle="Lavino Cake Studio, Cherupuzha"
         backTo="/cart"
-        backLabel="Return to Cart"
-        maxWidthClass="max-w-md"
+        backLabel="Back to cart"
+        maxWidthClass="max-w-lg"
         rightSlot={
-          <span className="text-xs font-black bg-primary-light text-primary-dark border border-primary-border px-2.5 py-1 rounded-full">
+          <span className="text-xs font-bold bg-primary-light text-primary-dark border border-primary-border px-3 py-1 rounded-full tabular-nums">
             ₹{cartTotal}
           </span>
         }
       />
 
-      <main className="max-w-md mx-auto px-4 pt-3 space-y-3">
-        {/* Compact 1-Line Order Summary */}
+      <main className="max-w-lg mx-auto px-4 sm:px-6 pt-5 space-y-4">
+        {/* Compact Order Summary */}
         {cart.length > 0 ? (
-          <div className="bg-white rounded-xl px-3.5 py-2 border border-divider-light shadow-[0_1px_3px_rgba(26,16,43,0.05)] flex items-center justify-between gap-2 text-xs">
+          <div className="bg-white rounded-2xl px-4 py-3 border border-divider flex items-center justify-between gap-3 text-xs">
             <div className="truncate">
-              <span className="font-extrabold text-foreground">
-                {cartCount} {cartCount === 1 ? "item" : "items"}:
+              <span className="font-semibold text-foreground tabular-nums">
+                {cartCount} {cartCount === 1 ? "cake" : "cakes"}:
               </span>{" "}
-              <span className="text-secondary font-medium">
-                {cart.map((c) => `${c.quantity}x ${c.name}`).join(", ")}
+              <span className="text-secondary">
+                {cart.map((c) => `${c.quantity}× ${c.name}`).join(", ")}
               </span>
             </div>
-            <span className="font-black text-primary-dark shrink-0">₹{cartTotal}</span>
+            <span className="font-bold text-primary-dark shrink-0 tabular-nums">₹{cartTotal}</span>
           </div>
         ) : (
-          <div className="bg-white rounded-xl px-3.5 py-2.5 border border-divider-light shadow-[0_1px_3px_rgba(26,16,43,0.05)] flex items-center justify-between text-xs">
-            <span className="text-secondary font-medium">Your cart is empty</span>
-            <Link to="/" className="font-bold text-primary-dark hover:text-primary underline">
-              Browse Menu
+          <div className="bg-white rounded-2xl px-4 py-3 border border-divider flex items-center justify-between text-xs">
+            <span className="text-secondary">Your cake box is empty</span>
+            <Link to="/" className="font-semibold text-primary hover:underline">
+              Browse menu
             </Link>
           </div>
         )}
 
-        <form onSubmit={handleConfirmOrder} className="space-y-3.5">
-          {/* Unified Single Stacked Input Card */}
-          <div className="bg-white rounded-2xl border border-divider shadow-[0_2px_10px_rgba(26,16,43,0.06)] overflow-hidden">
-            {/* Top Accent Strip */}
-            <div className="bg-primary text-white text-[11px] font-bold tracking-wide text-center py-1.5 px-3">
-              Freshly baked for pickup • Lavino Cake Studio
+        <form onSubmit={handleConfirmOrder} className="space-y-4">
+          <div className="bg-white rounded-2xl border border-divider overflow-hidden">
+            <div className="bg-primary text-white text-xs font-medium px-4 py-2.5 flex items-center justify-between">
+              <span>Counter pickup order</span>
+              <span className="text-gold-light font-semibold">Pay at studio</span>
             </div>
 
             <div className="divide-y divide-divider-light">
-              {/* Row 1: Floating Label Name Input */}
+              {/* Name */}
               <label
                 htmlFor="checkout-name"
-                className="flex items-center gap-3 px-4 h-15 cursor-text focus-within:bg-primary-soft/35 transition-colors"
+                className="flex items-center gap-3.5 px-4 h-16 cursor-text focus-within:bg-primary-soft/40 transition-colors"
               >
                 <User className="w-4.5 h-4.5 text-secondary shrink-0" />
                 <div className="relative flex-1 h-full">
                   <span
                     className={`pointer-events-none absolute left-0 transition-all duration-150 ${
                       nameActive
-                        ? "top-2 text-[11px] font-semibold text-secondary"
-                        : "top-1/2 -translate-y-1/2 text-sm font-medium text-muted"
+                        ? "top-2.5 text-xs font-medium text-secondary"
+                        : "top-1/2 -translate-y-1/2 text-sm text-muted"
                     }`}
                   >
-                    Your Name
+                    Your name
                   </span>
                   <input
                     id="checkout-name"
                     type="text"
                     autoComplete="name"
+                    required
                     value={name}
                     onFocus={() => setFocusedField("name")}
                     onBlur={() => setFocusedField(null)}
                     onChange={(e) => handleNameChange(e.target.value)}
-                    className="w-full h-full bg-transparent pt-5 pb-1.5 text-sm font-bold text-foreground focus:outline-none"
+                    className="w-full h-full bg-transparent pt-6 pb-1.5 text-sm font-semibold text-foreground focus:outline-none"
                   />
                 </div>
               </label>
 
-              {/* Row 2: Floating Label Phone Input */}
+              {/* Mobile */}
               <label
                 htmlFor="checkout-phone"
-                className="flex items-center gap-3 px-4 h-15 cursor-text focus-within:bg-primary-soft/35 transition-colors"
+                className="flex items-center gap-3.5 px-4 h-16 cursor-text focus-within:bg-primary-soft/40 transition-colors"
               >
                 <Phone className="w-4.5 h-4.5 text-secondary shrink-0" />
                 <div className="relative flex-1 h-full flex items-end pb-1.5">
                   <span
                     className={`pointer-events-none absolute left-0 transition-all duration-150 ${
                       phoneActive
-                        ? "top-2 text-[11px] font-semibold text-secondary"
-                        : "top-1/2 -translate-y-1/2 text-sm font-medium text-muted"
+                        ? "top-2.5 text-xs font-medium text-secondary"
+                        : "top-1/2 -translate-y-1/2 text-sm text-muted"
                     }`}
                   >
-                    Phone Number
+                    Mobile number
                   </span>
-                  <div className="flex items-center w-full pt-4">
+                  <div className="flex items-center w-full pt-5">
                     {phoneActive && (
-                      <span className="text-sm font-extrabold text-primary-dark mr-1.5 select-none shrink-0">
+                      <span className="text-sm font-bold text-primary-dark mr-1.5 select-none shrink-0 tabular-nums">
                         +91
                       </span>
                     )}
@@ -278,41 +276,43 @@ export const CheckoutPage = () => {
                       type="tel"
                       inputMode="numeric"
                       autoComplete="tel-national"
-                      maxLength={10}
+                      required
+                      pattern="[6-9][0-9]{9}"
+                      title="Enter a 10-digit Indian mobile number starting with 6, 7, 8, or 9."
                       value={phone}
                       onFocus={() => setFocusedField("phone")}
                       onBlur={() => setFocusedField(null)}
                       onChange={(e) => handlePhoneChange(e.target.value)}
-                      className="w-full bg-transparent text-sm font-bold text-foreground tracking-wide focus:outline-none"
+                      className="w-full bg-transparent text-sm font-semibold text-foreground tracking-wide tabular-nums focus:outline-none"
                     />
                   </div>
                 </div>
                 {phone.length === 10 && isValidIndianMobile(phone) && (
-                  <Check className="w-4 h-4 text-success stroke-[3] shrink-0" />
+                  <Check className="w-4 h-4 text-success stroke-[2.5] shrink-0" />
                 )}
               </label>
 
-              {/* Row 3: Pickup Date & Time with Now / Schedule Pills */}
-              <div className="flex items-center justify-between gap-2.5 px-4 min-h-15 py-2">
+              {/* Pickup Date & Time */}
+              <div className="flex items-center justify-between gap-3 px-4 min-h-16 py-2.5">
                 <button
                   type="button"
                   onClick={() => handleModeSelect("schedule")}
-                  className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                  className="flex items-center gap-3.5 flex-1 min-w-0 text-left cursor-pointer"
                 >
                   <Calendar className="w-4.5 h-4.5 text-secondary shrink-0" />
                   <div className="min-w-0 flex-1">
                     {pickupActive ? (
                       <>
-                        <p className="text-[11px] font-semibold text-secondary leading-tight">
-                          Pickup Date &amp; Time
+                        <p className="text-xs font-medium text-secondary leading-tight">
+                          Pickup slot
                         </p>
-                        <p className="text-sm font-extrabold text-foreground truncate mt-0.5">
+                        <p className="text-sm font-semibold text-foreground truncate mt-0.5">
                           {pickupDisplay}
                         </p>
                       </>
                     ) : (
-                      <p className="text-sm font-medium text-muted truncate">
-                        Pickup Date &amp; Time
+                      <p className="text-sm text-muted truncate">
+                        Choose pickup slot
                       </p>
                     )}
                   </div>
@@ -322,21 +322,21 @@ export const CheckoutPage = () => {
                   <button
                     type="button"
                     onClick={() => handleModeSelect("now")}
-                    className={`px-3 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                       pickupMode === "now"
-                        ? "bg-primary text-white shadow-xs"
-                        : "bg-primary-light/80 hover:bg-primary-light text-primary-dark"
+                        ? "bg-primary text-white"
+                        : "bg-surface-alt hover:bg-primary-light text-primary-dark"
                     }`}
                   >
-                    Now
+                    Today
                   </button>
                   <button
                     type="button"
                     onClick={() => handleModeSelect("schedule")}
-                    className={`px-3 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                       hasScheduledSlot
-                        ? "bg-primary text-white shadow-xs"
-                        : "bg-primary-light/80 hover:bg-primary-light text-primary-dark"
+                        ? "bg-primary text-white"
+                        : "bg-surface-alt hover:bg-primary-light text-primary-dark"
                     }`}
                   >
                     Schedule
@@ -344,21 +344,21 @@ export const CheckoutPage = () => {
                 </div>
               </div>
 
-              {/* Row 4: Floating Label Cake Writing Input */}
+              {/* Writing on cake */}
               <label
                 htmlFor="checkout-notes"
-                className="flex items-center gap-3 px-4 h-15 cursor-text focus-within:bg-primary-soft/35 transition-colors"
+                className="flex items-center gap-3.5 px-4 h-16 cursor-text focus-within:bg-primary-soft/40 transition-colors"
               >
-                <Sparkles className="w-4.5 h-4.5 text-secondary shrink-0" />
+                <PenLine className="w-4.5 h-4.5 text-secondary shrink-0" />
                 <div className="relative flex-1 h-full">
                   <span
                     className={`pointer-events-none absolute left-0 transition-all duration-150 ${
                       notesActive
-                        ? "top-2 text-[11px] font-semibold text-secondary"
-                        : "top-1/2 -translate-y-1/2 text-sm font-medium text-muted"
+                        ? "top-2.5 text-xs font-medium text-secondary"
+                        : "top-1/2 -translate-y-1/2 text-sm text-muted"
                     }`}
                   >
-                    Writing on Cake (Optional)
+                    Message on cake (optional)
                   </span>
                   <input
                     id="checkout-notes"
@@ -367,7 +367,7 @@ export const CheckoutPage = () => {
                     onFocus={() => setFocusedField("notes")}
                     onBlur={() => setFocusedField(null)}
                     onChange={(e) => handleNotesChange(e.target.value)}
-                    className="w-full h-full bg-transparent pt-5 pb-1.5 text-sm font-bold text-foreground focus:outline-none"
+                    className="w-full h-full bg-transparent pt-6 pb-1.5 text-sm font-semibold text-foreground focus:outline-none"
                   />
                 </div>
               </label>
@@ -375,47 +375,41 @@ export const CheckoutPage = () => {
           </div>
 
           {validationError && (
-            <div className="bg-danger-light/60 border border-danger/30 rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-danger text-xs font-semibold">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
+            <div role="alert" className="bg-danger-light border border-danger/25 rounded-2xl px-4 py-3 flex items-start gap-2.5 text-danger text-xs font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{validationError}</span>
             </div>
           )}
 
           {errorMessage && (
-            <div className="bg-danger-light/60 border border-danger/30 rounded-xl p-3 flex items-start gap-2.5 text-danger text-xs">
+            <div role="alert" className="bg-danger-light border border-danger/25 rounded-2xl p-4 flex items-start gap-2.5 text-danger text-xs">
               <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Order Could Not Be Placed</p>
-                <p className="mt-0.5 opacity-90">{errorMessage}</p>
+                <p className="font-bold">Couldn&apos;t place order</p>
+                <p className="mt-0.5">{errorMessage}</p>
               </div>
             </div>
           )}
 
-          {/* Primary Pill CTA Button */}
           {cart.length === 0 ? (
             <Link
               to="/"
-              className="w-full py-3.5 bg-primary hover:bg-primary-hover text-white font-extrabold rounded-full text-sm shadow-[0_4px_14px_rgba(62,15,141,0.28)] transition-all flex items-center justify-center text-center"
+              className="w-full py-3.5 bg-primary hover:bg-primary-hover text-white font-semibold rounded-full text-sm transition-all flex items-center justify-center"
             >
-              Browse Menu to Order
+              Browse menu to order
             </Link>
           ) : (
             <button
               type="submit"
               disabled={isPlacing}
-              className="w-full py-3.5 bg-primary hover:bg-primary-hover disabled:opacity-50 text-white font-extrabold rounded-full text-sm shadow-[0_4px_14px_rgba(62,15,141,0.28)] transition-all active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3.5 bg-primary hover:bg-primary-hover disabled:opacity-50 text-white font-semibold rounded-full text-sm shadow-[0_6px_18px_rgba(54,13,122,0.24)] transition-all active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer tabular-nums"
             >
-              {isPlacing ? (
-                <span>Placing Order...</span>
-              ) : (
-                <span>Place Order • ₹{cartTotal}</span>
-              )}
+              <span>{isPlacing ? "Placing pickup order..." : `Place pickup order — ₹${cartTotal}`}</span>
             </button>
           )}
         </form>
       </main>
 
-      {/* Date + Alarm Time Picker Modal */}
       {modalOpen && (
         <BookingDateTimeModal
           key={`${selectedDate || "empty"}-${selectedTime || "empty"}`}

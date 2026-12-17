@@ -1,5 +1,5 @@
 // src/components/CreateOrderModal.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Modal,
   View,
@@ -88,6 +88,7 @@ const MenuItemCard = ({
   onUpdateQuantity,
   onOpenDetail,
 }) => {
+  const { stock } = useApp();
   const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
 
@@ -101,13 +102,12 @@ const MenuItemCard = ({
     : Number(hasSingleOffer ? item.offerPrice : item.price);
   const originalPrice = hasSingleOffer ? Number(item.price) : null;
 
-  const isSoldOut = item.available === false;
   const imageUri = resolveMediaUrl(item.image);
   const maxQty = cartItem ? Math.max(5, cartItem.quantity) : 5;
 
   return (
     <TouchableOpacity
-      style={[styles.menuCard, isSoldOut && styles.menuCardSoldOut]}
+      style={styles.menuCard}
       activeOpacity={0.85}
       onPress={() => onOpenDetail(item)}
     >
@@ -116,7 +116,7 @@ const MenuItemCard = ({
         {imageUri ? (
           <Image
             source={{ uri: imageUri }}
-            style={[styles.menuThumbImg, isSoldOut && { opacity: 0.55 }]}
+            style={styles.menuThumbImg}
             resizeMode="cover"
           />
         ) : (
@@ -124,11 +124,7 @@ const MenuItemCard = ({
             <Ionicons name="gift" size={28} color={COLORS.primary} />
           </View>
         )}
-        {isSoldOut && (
-          <View style={styles.soldOutOverlay}>
-            <Text style={styles.soldOutOverlayText}>Sold Out</Text>
-          </View>
-        )}
+
       </View>
 
       {/* Info */}
@@ -140,7 +136,7 @@ const MenuItemCard = ({
                 {categoryName}
               </Text>
             ) : null}
-            {!isSoldOut && originalPrice ? (
+            {originalPrice ? (
               <View style={styles.offerPill}>
                 <Text style={styles.offerPillText}>OFFER</Text>
               </View>
@@ -151,6 +147,9 @@ const MenuItemCard = ({
             {item.name}
           </Text>
 
+          <Text style={{ color: COLORS.primary, fontWeight: '600' }}>
+            {stock(item._id, currentVariant?.weight || '')} available for Direct Take
+          </Text>
           {item.description ? (
             <Text style={styles.menuCardDesc} numberOfLines={2}>
               {item.description}
@@ -237,43 +236,27 @@ const MenuItemCard = ({
   );
 };
 
-export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
-  const { items, categories, createNewOrder, updateOrderDetails } = useApp();
+export const CreateOrderModal = props => props.visible
+  ? <OrderForm key={props.editingOrder?._id || 'new'} {...props} />
+  : null;
+
+const OrderForm = ({ visible, onClose, editingOrder = null }) => {
+  const { items, stock, categories, createNewOrder, updateOrderDetails } = useApp();
   const isEditing = Boolean(editingOrder);
 
-  const [step, setStep] = useState('menu'); // 'menu' | 'cart' | 'checkout'
+  const orderDate = editingOrder?.date?.trim() || '';
+  const orderTime = editingOrder?.time?.trim() || '';
+  const immediate = (!orderDate || orderDate.toLowerCase() === 'today') &&
+    (!orderTime || orderTime.toLowerCase().startsWith('asap'));
+  const scheduled = isEditing && !immediate;
+  const initialDate = scheduled ? parseOrderDateToISO(orderDate) : '';
+  const [step, setStep] = useState(isEditing ? 'checkout' : 'menu'); // 'menu' | 'cart' | 'checkout'
   const [selectedCat, setSelectedCat] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDetailItem, setSelectedDetailItem] = useState(null);
 
-  const [cart, setCart] = useState([]);
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [pickupMode, setPickupMode] = useState(''); // '' | 'now' | 'schedule'
-  const [selectedDate, setSelectedDate] = useState('');
-  const [preservedDateLabel, setPreservedDateLabel] = useState('');
-  const [selectedTime, setSelectedTime] = useState('');
-  const [dateTimeModalOpen, setDateTimeModalOpen] = useState(false);
-  const [notes, setNotes] = useState('');
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [validationError, setValidationError] = useState(null);
-  const [errorMessage, setErrorMessage] = useState(null);
-
-  // Initialize / hydrate form state when modal opens
-  useEffect(() => {
-    if (!visible) return;
-
-    setSelectedCat('all');
-    setSearchTerm('');
-    setSelectedDetailItem(null);
-    setDateTimeModalOpen(false);
-    setIsSubmitting(false);
-    setValidationError(null);
-    setErrorMessage(null);
-
-    if (editingOrder) {
-      const hydratedCart = (editingOrder.items || []).map((line) => {
+  const [cart, setCart] = useState(() => {
+      return (editingOrder?.items || []).map((line) => {
         const catalogItem = items.find((it) => String(it._id) === String(line.itemId));
         const variantWeight = line.variant || '';
         const id = variantWeight ? `${line.itemId}_${variantWeight}` : String(line.itemId);
@@ -287,43 +270,22 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
           image: catalogItem?.image || '',
         };
       });
+  });
+  const [name, setName] = useState(editingOrder?.customerName || editingOrder?.name || '');
+  const [phone, setPhone] = useState(extract10Digits(editingOrder?.phone || ''));
+  const [useStock, setUseStock] = useState(!isEditing);
+  const [explicitDirect, setExplicitDirect] = useState(false);
+  const [pickupMode, setPickupMode] = useState(scheduled ? 'schedule' : isEditing ? 'now' : ''); // '' | 'now' | 'schedule'
+  const [selectedDate, setSelectedDate] = useState(initialDate);
+  const [preservedDateLabel, setPreservedDateLabel] = useState(scheduled && !initialDate ? orderDate || 'Today' : '');
+  const [selectedTime, setSelectedTime] = useState(scheduled ? orderTime || '04:00 PM' : '');
+  const [dateTimeModalOpen, setDateTimeModalOpen] = useState(false);
+  const [notes, setNotes] = useState(editingOrder?.notes || '');
 
-      const orderDate = (editingOrder.date || '').trim();
-      const orderTime = (editingOrder.time || '').trim();
-      const isNow =
-        (!orderDate || orderDate.toLowerCase() === 'today') &&
-        (!orderTime || orderTime.toLowerCase().startsWith('asap'));
-
-      setCart(hydratedCart);
-      setName(editingOrder.customerName || editingOrder.name || '');
-      setPhone(extract10Digits(editingOrder.phone || ''));
-      setNotes(editingOrder.notes || '');
-
-      if (isNow) {
-        setPickupMode('now');
-        setSelectedDate('');
-        setPreservedDateLabel('');
-        setSelectedTime('');
-      } else {
-        const parsedIso = parseOrderDateToISO(orderDate);
-        setPickupMode('schedule');
-        setSelectedDate(parsedIso);
-        setPreservedDateLabel(parsedIso ? '' : (orderDate || 'Today'));
-        setSelectedTime(orderTime || '04:00 PM');
-      }
-      setStep('checkout');
-    } else {
-      setCart([]);
-      setName('');
-      setPhone('');
-      setPickupMode('');
-      setSelectedDate('');
-      setPreservedDateLabel('');
-      setSelectedTime('');
-      setNotes('');
-      setStep('menu');
-    }
-  }, [visible, editingOrder]);
+  const [requestId] = useState(() => Date.now() + '-' + Math.random().toString(36).slice(2));
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [validationError, setValidationError] = useState(null);
+  const [errorMessage, setErrorMessage] = useState(null);
 
   const sortedCategories = useMemo(() => {
     return [...categories].sort((a, b) => (a.position || 0) - (b.position || 0));
@@ -456,6 +418,7 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
   const handleModeSelect = (mode) => {
     if (validationError) setValidationError(null);
     if (mode === 'now') {
+      setExplicitDirect(true);
       setPickupMode('now');
       setSelectedDate('');
       setPreservedDateLabel('');
@@ -488,7 +451,7 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
       return;
     }
     if (!pickupMode) {
-      setValidationError('Please choose Now or Schedule for pickup.');
+      setValidationError('Please choose a pickup type for pickup.');
       return;
     }
     if (pickupMode === 'schedule' && ((!selectedDate && !preservedDateLabel) || !selectedTime)) {
@@ -496,6 +459,11 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
       return;
     }
 
+    if (!isEditing && pickupMode === 'now' && cart.some(line =>
+      stock(line.originalItemId, line.variant || '') < line.quantity)) {
+      setValidationError('Not enough prepared cakes. Choose Scheduled Pickup or adjust the cart.');
+      return;
+    }
     setIsSubmitting(true);
     setValidationError(null);
     setErrorMessage(null);
@@ -512,6 +480,10 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
       const payload = {
         name: name.trim(),
         phone: `+91 ${phone.trim()}`,
+        requestId,
+        pickupType: pickupMode === 'schedule' ? 'scheduled' :
+          (!explicitDirect && isEditing && editingOrder.pickupType !== 'direct' && editingOrder.time === 'ASAP' ? 'pickup' : 'direct'),
+        useStock,
         date: resolvedDate,
         time: resolvedTime,
         table: editingOrder?.table || 'Takeaway',
@@ -1037,8 +1009,8 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
                   )}
                 </View>
 
-                {/* Row 3: Pickup Date & Time */}
-                <View style={[styles.stackedRow, styles.stackedDivider]}>
+                {/* Pickup date and time */}
+                <View style={[styles.stackedDivider, { gap: 10, paddingVertical: 12, paddingHorizontal: 14 }]}>
                   <TouchableOpacity
                     style={styles.pickupTapArea}
                     onPress={() => handleModeSelect('schedule')}
@@ -1054,7 +1026,7 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
                         ]}
                         numberOfLines={1}
                       >
-                        {pickupActive ? pickupDisplay : 'Choose Now or Schedule'}
+                        {pickupActive ? pickupDisplay : 'Choose pickup type'}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -1070,7 +1042,7 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
                           pickupMode === 'now' && styles.modePillTextActive,
                         ]}
                       >
-                        Now
+                        Direct Take
                       </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -1083,10 +1055,25 @@ export const CreateOrderModal = ({ visible, onClose, editingOrder = null }) => {
                           hasScheduledSlot && styles.modePillTextActive,
                         ]}
                       >
-                        Schedule
+                        Scheduled Pickup
                       </Text>
                     </TouchableOpacity>
                   </View>
+                </View>
+
+                <View style={{ gap: 6, paddingVertical: 10, paddingHorizontal: 14 }}>
+                  {cart.map(line => (
+                    <Text key={line.id} style={{ color: COLORS.textSecondary }}>
+                      {line.name} {line.variant} · {stock(line.originalItemId, line.variant || '')} available
+                    </Text>
+                  ))}
+                  {pickupMode === 'schedule' && (
+                    <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{ checked: useStock }}
+                      onPress={() => setUseStock(!useStock)} style={[styles.stackedRow, { paddingHorizontal: 0 }]}>
+                      <Ionicons name={useStock ? 'checkbox' : 'square-outline'} size={22} color={COLORS.primary} />
+                      <Text style={{ flex: 1, color: COLORS.textPrimary }}>Reserve available cakes and bake the rest</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 {/* Row 4: Writing on Cake */}
@@ -1436,10 +1423,6 @@ const styles = StyleSheet.create({
     gap: 12,
     ...SHADOWS.sm,
   },
-  menuCardSoldOut: {
-    backgroundColor: COLORS.surfaceAlt,
-    opacity: 0.85,
-  },
   menuThumbBox: {
     width: 88,
     height: 88,
@@ -1459,19 +1442,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  soldOutOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(26, 16, 43, 0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  soldOutOverlayText: {
-    color: COLORS.textWhite,
-    fontSize: 10,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
   },
   menuCardBody: {
     flex: 1,
@@ -2015,7 +1985,6 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   pickupTapArea: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

@@ -4,37 +4,37 @@ import { Clock, Flame, CheckCircle2, ShoppingBag, XCircle } from "lucide-react";
 
 const STATUS_MAP = {
   pending: {
-    bg: "#FEF3C7",
-    text: "#B45309",
-    border: "#FDE68A",
+    bg: "#FDF6E4",
+    text: "#8F520B",
+    border: "#F3DCAA",
     label: "Pending",
     Icon: Clock,
   },
   cooking: {
-    bg: "#EFF6FF",
-    text: "#1D4ED8",
-    border: "#BFDBFE",
-    label: "Cooking",
+    bg: "#EEF4FE",
+    text: "#1E4DB7",
+    border: "#C8DCFB",
+    label: "Baking",
     Icon: Flame,
   },
   completed: {
-    bg: "#ECFDF5",
-    text: "#047857",
-    border: "#A7F3D0",
+    bg: "#EAF7F1",
+    text: "#0F6F4E",
+    border: "#B3E6D1",
     label: "Ready",
     Icon: CheckCircle2,
   },
   delivered: {
-    bg: "#F3F4F6",
-    text: "#4B5563",
-    border: "#E5E7EB",
+    bg: "#F3F2F6",
+    text: "#4E475F",
+    border: "#DFDCE8",
     label: "Delivered",
     Icon: ShoppingBag,
   },
   cancelled: {
-    bg: "#FEF2F2",
-    text: "#B91C1C",
-    border: "#FECACA",
+    bg: "#FDECEC",
+    text: "#B42323",
+    border: "#F9C9C9",
     label: "Cancelled",
     Icon: XCircle,
   },
@@ -43,6 +43,7 @@ const STATUS_MAP = {
 const STATUS_ALIASES = {
   preparing: "cooking",
   served: "completed",
+  ready: "completed",
 };
 
 export const StatusBadge = ({ status = "pending", size = "normal" }) => {
@@ -58,8 +59,8 @@ export const StatusBadge = ({ status = "pending", size = "normal" }) => {
         color: config.text,
         borderColor: config.border,
       }}
-      className={`inline-flex items-center gap-1 rounded-full border font-bold capitalize ${
-        isSmall ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"
+      className={`inline-flex items-center gap-1.5 rounded-full border font-semibold ${
+        isSmall ? "px-2.5 py-0.5 text-xs" : "px-3 py-1 text-xs"
       }`}
     >
       <Icon className={isSmall ? "w-3 h-3" : "w-3.5 h-3.5"} />

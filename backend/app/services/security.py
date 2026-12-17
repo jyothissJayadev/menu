@@ -28,7 +28,10 @@ def expiration_seconds():
 
 
 def user_profile(account):
-    return {"id": account["_id"], "name": account["name"], "phone": account["phone"]}
+    return {
+        "id": account["_id"], "name": account["name"], "phone": account["phone"],
+        "role": account["role"], "photo": account.get("photo"), "lastLogin": account.get("lastLogin"),
+    }
 
 
 def session(account, session_id, refresh_token=None):

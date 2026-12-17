@@ -179,7 +179,6 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   const [price, setPrice] = useState('');
   const [hasOffer, setHasOffer] = useState(false);
   const [offerPrice, setOfferPrice] = useState('');
-  const [available, setAvailable] = useState(true);
   const [coverImage, setCoverImage] = useState('');
   const [photos, setPhotos] = useState([]);
   const [queuedPhotos, setQueuedPhotos] = useState([]);
@@ -208,7 +207,6 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       setOfferPrice(
         !hasExistingVariants && initialItem.offerPrice ? String(initialItem.offerPrice) : ''
       );
-      setAvailable(initialItem.available !== undefined ? initialItem.available : true);
       const savedPhotos = Array.isArray(initialItem.imageUrls) ? initialItem.imageUrls : [];
       const cover = initialItem.image || savedPhotos[0] || '';
       setCoverImage(cover);
@@ -230,7 +228,6 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       setPrice('');
       setHasOffer(false);
       setOfferPrice('');
-      setAvailable(true);
       setCoverImage('');
       setPhotos([]);
       setVariants([]);
@@ -478,7 +475,6 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       offer: finalOffer,
       offerPrice: finalOfferPrice,
       variants: cleanedVariants,
-      available,
       image: coverImage,
       referenceImageUrls: finalPhotos,
     };
@@ -738,19 +734,7 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
                 onChangeText={setDescription}
               />
 
-              {/* Availability Toggle */}
-              <View style={styles.availabilityRow}>
-                <View style={{ flex: 1, paddingRight: 10 }}>
-                  <Text style={styles.switchTitle}>In Stock / Available</Text>
-                  <Text style={styles.switchSubtitle}>Toggle off when sold out</Text>
-                </View>
-                <Switch
-                  value={available}
-                  onValueChange={setAvailable}
-                  trackColor={{ false: COLORS.border, true: '#D1FAE5' }}
-                  thumbColor={available ? COLORS.success : '#ccc'}
-                />
-              </View>
+
             </View>
 
             {/* 2. PRICING CATEGORY (EITHER INDIVIDUAL PRICE OR WEIGHT VARIANTS) */}
@@ -1290,15 +1274,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: COLORS.textWhite,
-  },
-  availabilityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
   },
   switchTitle: {
     fontSize: 13,

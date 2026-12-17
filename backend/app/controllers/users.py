@@ -1,0 +1,52 @@
+import re
+from uuid import uuid4
+
+import bcrypt
+from fastapi import Depends
+from pymongo.errors import DuplicateKeyError
+
+from ..common import fail, response
+from ..middleware.auth import staff_account
+from ..middleware.request_body import read_body
+from ..models.database import db
+from ..models.staff import ROLES
+from ..services.security import user_profile
+
+
+def current_user(user=Depends(staff_account)):
+    return response(user)
+
+
+def list_users(database=Depends(db)):
+    accounts = database.staff_access.find({"role": {"$in": list(ROLES)}}, {"password": 0}).sort("name")
+    return response([user_profile(account) for account in accounts])
+
+
+def create_user(body=Depends(read_body), database=Depends(db)):
+    name, phone, password, role, photo = (
+        body.get(key) for key in ("name", "phone", "password", "role", "photo")
+    )
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
+        fail(400, "Provide a full name up to 120 characters.")
+    if not isinstance(phone, str) or not re.fullmatch(r"\+?[0-9]{7,15}", phone.strip()):
+        fail(400, "Provide a phone number with 7 to 15 digits.")
+    if not isinstance(role, str) or role not in ROLES:
+        fail(400, "Choose admin, chef or manager.")
+    if not isinstance(password, str) or len(password.strip()) < 8 or len(password.encode()) > 72:
+        fail(400, "Use at least 8 characters and at most 72 UTF-8 bytes.")
+    if photo is not None and (
+        not isinstance(photo, str) or len(photo) > 2048
+        or not re.fullmatch(r"(?:https?://[^/\s]+/|/uploads/)\S+", photo)
+    ):
+        fail(400, "Provide a photo URL from the upload endpoint.")
+    account = {
+        "_id": uuid4().hex, "version": uuid4().hex,
+        "name": name.strip(), "phone": phone.strip(), "role": role,
+        "photo": photo, "lastLogin": None,
+        "password": bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
+    }
+    try:
+        database.staff_access.insert_one(account)
+    except DuplicateKeyError:
+        fail(409, "Phone number already registered.")
+    return response(user_profile(account), 201)

@@ -1,145 +1,152 @@
 // src/components/LavinoLoadingScreen.jsx
-import React, { useEffect, useState } from 'react';
-import { Animated, Easing, Image, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { COLORS, FONTS } from '../theme/colors';
+import React, { useEffect } from 'react';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
+import { COLORS, FONTS, TYPE } from '../theme/colors';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
+import { LiquidGlassSurface } from './LiquidGlassSurface';
+import { PressableScale } from './PressableScale';
 
-const USE_NATIVE = Platform.OS !== 'web';
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
-export function LavinoLoadingScreen({ error = '', onRetry, subtitle = 'CAKE STUDIO • KITCHEN ATELIER' }) {
-  const [entrance] = useState(() => new Animated.Value(0));
-  const [pulse] = useState(() => new Animated.Value(0));
-  const [dot1] = useState(() => new Animated.Value(0.3));
-  const [dot2] = useState(() => new Animated.Value(0.3));
-  const [dot3] = useState(() => new Animated.Value(0.3));
+export function LavinoLoadingScreen({
+  error = '',
+  onRetry,
+  subtitle = 'Cake Studio & Kitchen Atelier',
+}) {
+  const { reducedMotion } = useAccessibilityPrefs();
+  const enterOpacity = useSharedValue(reducedMotion ? 1 : 0);
+  const enterScale = useSharedValue(reducedMotion ? 1 : 0.94);
+  const pulse = useSharedValue(0);
+  const dot1 = useSharedValue(0.35);
+  const dot2 = useSharedValue(0.35);
+  const dot3 = useSharedValue(0.35);
 
   useEffect(() => {
-    const enter = Animated.timing(entrance, {
-      toValue: 1,
-      duration: 500,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: USE_NATIVE,
-    });
-    enter.start();
+    if (reducedMotion) {
+      enterOpacity.set(1);
+      enterScale.set(1);
+      pulse.set(0);
+      dot1.set(0.85);
+      dot2.set(0.85);
+      dot3.set(0.85);
+      return;
+    }
 
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 1400,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: USE_NATIVE,
-        }),
-        Animated.timing(pulse, {
-          toValue: 0,
-          duration: 0,
-          useNativeDriver: USE_NATIVE,
-        }),
-      ])
+    enterOpacity.set(withTiming(1, { duration: 320, easing: EASE_OUT, reduceMotion: ReduceMotion.System }));
+    enterScale.set(withTiming(1, { duration: 360, easing: EASE_OUT, reduceMotion: ReduceMotion.System }));
+
+    pulse.set(
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 1350, easing: EASE_OUT, reduceMotion: ReduceMotion.System }),
+          withTiming(0, { duration: 0 })
+        ),
+        -1,
+        false
+      )
     );
 
-    const makeDotLoop = (anim, delay) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.delay(delay),
-          Animated.timing(anim, {
-            toValue: 1,
-            duration: 380,
-            easing: Easing.inOut(Easing.ease),
-            useNativeDriver: USE_NATIVE,
-          }),
-          Animated.timing(anim, {
-            toValue: 0.3,
-            duration: 380,
-            easing: Easing.inOut(Easing.ease),
-            useNativeDriver: USE_NATIVE,
-          }),
-          Animated.delay(440 - delay),
-        ])
+    const startDot = (sv, delay) => {
+      sv.set(
+        withDelay(
+          delay,
+          withRepeat(
+            withSequence(
+              withTiming(1, { duration: 380, easing: EASE_OUT, reduceMotion: ReduceMotion.System }),
+              withTiming(0.35, { duration: 380, easing: EASE_OUT, reduceMotion: ReduceMotion.System }),
+              withDelay(420, withTiming(0.35, { duration: 0 }))
+            ),
+            -1,
+            false
+          )
+        )
       );
-
-    const d1 = makeDotLoop(dot1, 0);
-    const d2 = makeDotLoop(dot2, 180);
-    const d3 = makeDotLoop(dot3, 360);
-
-    pulseLoop.start();
-    d1.start();
-    d2.start();
-    d3.start();
-
-    return () => {
-      enter.stop();
-      pulseLoop.stop();
-      d1.stop();
-      d2.stop();
-      d3.stop();
     };
-  }, [entrance, pulse, dot1, dot2, dot3]);
 
-  const cardScale = entrance.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.88, 1],
-  });
+    startDot(dot1, 0);
+    startDot(dot2, 180);
+    startDot(dot3, 360);
+  }, [reducedMotion, enterOpacity, enterScale, pulse, dot1, dot2, dot3]);
 
-  const ringScale = pulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 1.45],
-  });
+  const cardStyle = useAnimatedStyle(() => ({
+    opacity: enterOpacity.get(),
+    transform: [{ scale: enterScale.get() }],
+  }));
 
-  const ringOpacity = pulse.interpolate({
-    inputRange: [0, 0.3, 1],
-    outputRange: [0.5, 0.35, 0],
-  });
+  const ringStyle = useAnimatedStyle(() => ({
+    opacity: (1 - pulse.get()) * 0.45,
+    transform: [{ scale: 1 + pulse.get() * 0.42 }],
+  }));
+
+  const dot1Style = useAnimatedStyle(() => ({
+    opacity: dot1.get(),
+    transform: [{ scale: 0.8 + dot1.get() * 0.3 }],
+  }));
+  const dot2Style = useAnimatedStyle(() => ({
+    opacity: dot2.get(),
+    transform: [{ scale: 0.8 + dot2.get() * 0.3 }],
+  }));
+  const dot3Style = useAnimatedStyle(() => ({
+    opacity: dot3.get(),
+    transform: [{ scale: 0.8 + dot3.get() * 0.3 }],
+  }));
 
   return (
     <View style={styles.container} accessibilityLabel="Loading Lavino">
-      {/* Subtle layered plum glow */}
       <View style={styles.glowTop} />
       <View style={styles.glowBottom} />
 
-      <Animated.View
-        style={[
-          styles.centerBlock,
-          { opacity: entrance, transform: [{ scale: cardScale }] },
-        ]}
-      >
+      <Animated.View style={[styles.centerBlock, cardStyle]}>
         <View style={styles.emblemWrap}>
-          {!error && (
-            <Animated.View
-              style={[
-                styles.pulseRing,
-                { opacity: ringOpacity, transform: [{ scale: ringScale }] },
-              ]}
+          {!error && !reducedMotion && <Animated.View style={[styles.pulseRing, ringStyle]} />}
+          <View style={styles.logoShell}>
+            <Image
+              source={require('../../assets/White Folded L on Deep Purple.png')}
+              style={styles.logoFrame}
+              accessibilityLabel="Lavino logo"
             />
-          )}
-          <Image source={require('../../assets/icon.png')} style={styles.logoFrame} accessibilityLabel="Lavino logo" />
+          </View>
         </View>
 
-        <Text style={styles.brandTitle}>LAVINO</Text>
+        <Text style={styles.brandTitle}>Lavino</Text>
         <Text style={styles.brandSubtitle}>{subtitle}</Text>
 
         {error ? (
-          <View style={styles.errorBox}>
+          <LiquidGlassSurface
+            radius={22}
+            tone="dark"
+            intensity={64}
+            style={styles.errorGlass}
+            contentStyle={styles.errorBox}
+          >
             <Text accessibilityRole="alert" style={styles.errorText}>
               {error}
             </Text>
             {onRetry && (
-              <TouchableOpacity
-                style={styles.retryBtn}
+              <PressableScale
                 onPress={onRetry}
-                accessibilityRole="button"
-                activeOpacity={0.85}
+                haptic="light"
+                accessibilityLabel="Try again"
+                style={styles.retryBtn}
               >
-                <Text style={styles.retryText}>Try Again</Text>
-              </TouchableOpacity>
+                <Text style={styles.retryText}>Try again</Text>
+              </PressableScale>
             )}
-          </View>
+          </LiquidGlassSurface>
         ) : (
           <View style={styles.dotsRow}>
-            {[dot1, dot2, dot3].map((anim, idx) => (
-              <Animated.View
-                key={idx}
-                style={[styles.dot, { opacity: anim, transform: [{ scale: anim }] }]}
-              />
+            {[dot1Style, dot2Style, dot3Style].map((dotStyle, idx) => (
+              <Animated.View key={idx} style={[styles.dot, dotStyle]} />
             ))}
           </View>
         )}
@@ -179,13 +186,14 @@ const styles = StyleSheet.create({
   },
   centerBlock: {
     alignItems: 'center',
+    width: '100%',
   },
   emblemWrap: {
     width: 112,
     height: 112,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 24,
+    marginBottom: 22,
   },
   pulseRing: {
     position: 'absolute',
@@ -196,20 +204,30 @@ const styles = StyleSheet.create({
     borderColor: COLORS.gold,
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
-  logoFrame: { width: 92, height: 92 },
+  logoShell: {
+    padding: 3,
+    borderRadius: 27,
+    borderWidth: 1,
+    borderColor: 'rgba(182, 138, 74, 0.5)',
+  },
+  logoFrame: {
+    width: 88,
+    height: 88,
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
   brandTitle: {
     fontFamily: FONTS.display,
     fontSize: 34,
     fontWeight: '700',
     color: COLORS.textWhite,
-    letterSpacing: 6,
+    letterSpacing: 1.5,
   },
   brandSubtitle: {
-    marginTop: 8,
-    fontSize: 11,
-    fontWeight: '600',
+    ...TYPE.subhead,
     color: COLORS.primaryBorder,
-    letterSpacing: 2.2,
+    marginTop: 6,
+    textAlign: 'center',
   },
   dotsRow: {
     flexDirection: 'row',
@@ -221,35 +239,35 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: COLORS.textWhite,
+    backgroundColor: COLORS.goldLight,
+  },
+  errorGlass: {
+    marginTop: 24,
+    maxWidth: 310,
+    width: '100%',
   },
   errorBox: {
-    marginTop: 28,
+    padding: 16,
     alignItems: 'center',
-    backgroundColor: 'rgba(40, 9, 93, 0.85)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    borderRadius: 16,
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    maxWidth: 300,
+    gap: 12,
   },
   errorText: {
+    ...TYPE.subhead,
+    color: COLORS.textWhite,
     textAlign: 'center',
-    color: '#FFE4E6',
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 14,
   },
   retryBtn: {
-    backgroundColor: COLORS.textWhite,
+    minHeight: 44,
     paddingHorizontal: 22,
     paddingVertical: 10,
-    borderRadius: 999,
+    borderRadius: 22,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   retryText: {
+    ...TYPE.subhead,
+    fontWeight: '700',
     color: COLORS.primaryDark,
-    fontSize: 13,
-    fontWeight: '800',
   },
 });

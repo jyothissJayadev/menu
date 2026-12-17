@@ -31,9 +31,8 @@ export function getOrigin(url) {
 }
 
 // Note: Expo inlines process.env.EXPO_PUBLIC_* ONLY when accessed statically.
-const RAW_API_URL = trimTrailingSlash(process.env.EXPO_PUBLIC_API_URL);
-const RAW_API_FALLBACK_URL = trimTrailingSlash(process.env.EXPO_PUBLIC_API_FALLBACK_URL);
-const RAW_BASE_URL = trimTrailingSlash(process.env.EXPO_PUBLIC_BASE_URL);
+const LOCAL_API_URL = trimTrailingSlash(process.env.EXPO_PUBLIC_LOCAL_API_URL);
+const PRODUCTION_API_URL = trimTrailingSlash(process.env.EXPO_PUBLIC_PRODUCTION_API_URL);
 const RAW_MEDIA_BASE_URL = trimTrailingSlash(process.env.EXPO_PUBLIC_MEDIA_BASE_URL);
 const RAW_HEALTH_ENDPOINT = process.env.EXPO_PUBLIC_HEALTH_ENDPOINT;
 const RAW_UPLOAD_ENDPOINT = process.env.EXPO_PUBLIC_UPLOAD_ENDPOINT;
@@ -41,18 +40,16 @@ const RAW_API_TIMEOUT_MS = process.env.EXPO_PUBLIC_API_TIMEOUT_MS;
 const RAW_HEALTH_TIMEOUT_MS = process.env.EXPO_PUBLIC_HEALTH_TIMEOUT_MS;
 const RAW_POLL_INTERVAL_MS = process.env.EXPO_PUBLIC_POLL_INTERVAL_MS;
 
-if (!RAW_API_URL) {
-  console.warn(
-    '[env] EXPO_PUBLIC_API_URL is not set in .env; falling back to local development API URL.'
-  );
-}
-
-const API_URL = RAW_API_URL || DEFAULT_LOCAL_API_URL;
-const BASE_URL = RAW_BASE_URL || API_URL.replace(/\/api\/?$/, '');
+const API_URL = __DEV__
+  ? LOCAL_API_URL || DEFAULT_LOCAL_API_URL
+  : PRODUCTION_API_URL || 'https://backendlav.atomics.design/api';
+const BASE_URL = API_URL.replace(/\/api$/, '');
 
 export const ENV = {
   API_URL,
-  API_FALLBACK_URL: RAW_API_FALLBACK_URL,
+  API_FALLBACK_URL: __DEV__
+    ? trimTrailingSlash(process.env.EXPO_PUBLIC_LOCAL_API_FALLBACK_URL)
+    : trimTrailingSlash(process.env.EXPO_PUBLIC_PRODUCTION_API_FALLBACK_URL),
   BASE_URL,
   MEDIA_BASE_URL: RAW_MEDIA_BASE_URL || BASE_URL,
   HEALTH_ENDPOINT: normalizeEndpointPath(RAW_HEALTH_ENDPOINT, '/health'),

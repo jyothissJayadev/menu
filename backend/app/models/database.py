@@ -55,4 +55,8 @@ def ensure_indexes(db):
     db.counters.create_index("key", unique=True)
     db.items.create_index("categoryId")
     db.orders.create_index("orderNo")
+    db.orders.create_index("submission", sparse=True, unique=True)
     db.orders.create_index("orderNumber")
+    db.kitchen.create_index("orderId")
+    db.kitchen.create_index("requestId", unique=True, sparse=True)
+    db.kitchen.create_index([("itemId", 1), ("available", 1)])

@@ -1,8 +1,8 @@
 // webMenu/src/context/CartContext.jsx
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { API_BASE_URL, fetchMenu } from "../api";
 
-const CartContext = createContext();
+import { CartContext } from "./useCart";
 
 const CART_STORAGE_KEY = "lavino_cart";
 const CUSTOMER_STORAGE_KEY = "lavino_customer";
@@ -88,7 +88,7 @@ export const CartProvider = ({ children }) => {
                 price: hasOffer ? i.offerPrice : i.price,
                 originalPrice: hasOffer ? i.price : null,
                 image: menuImage(i.image),
-                available: i.available !== undefined ? i.available : true,
+                stock: i.stock,
                 isBestseller: hasOffer,
                 variants,
               };
@@ -246,10 +246,4 @@ export const CartProvider = ({ children }) => {
       {children}
     </CartContext.Provider>
   );
-};
-
-export const useCart = () => {
-  const context = useContext(CartContext);
-  if (!context) throw new Error("useCart must be used within a CartProvider");
-  return context;
 };

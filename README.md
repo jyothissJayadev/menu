@@ -31,19 +31,35 @@ reachable media origin.
 
 ### Staff sign-in
 
-From `backend/`, provision Lavino's shared staff account in the same database
-that the API uses:
+On first startup the backend converts the shared Lavino login into the initial
+admin and expires shared sessions. The old password still works. Before exposing
+the API, stop the previous server and rotate that password from `backend/`
+using the existing phone number. The same command provisions a new installation.
 
 ```bash
 .venv/bin/python -m app.provision_staff --phone 9876543210
 ```
 
-Replace the sample with the shared account's phone number. The script prompts
-for its password and stores the hash. A four-digit PIN is accepted. Run it once to replace the old Owner and
-Staff accounts, or rerun it whenever you need to rotate the shared credentials.
-Provisioning invalidates previous sessions. The Expo app stores a refresh token
-in SecureStore and renews access automatically for up to 90 days from sign-in.
-Sign-out clears the saved session and revokes it on the server when reachable.
+Use a private password. The command reads LAVINO_STAFF_PASSWORD if set,
+otherwise it prompts. Set LAVINO_STAFF_NAME for the admin's full name.
+Rerunning updates only the initial admin and expires that user's sessions.
+
+Sign in via `POST /api/auth/login` with phone and password. Use the returned
+bearer token for staff routes. Refresh tokens last 90 days. All roles can read
+`GET /api/users/me` and `GET /api/users` and access existing staff features.
+Only admins can `POST /api/users`. Example JSON follows.
+
+```json
+{"name":"Example Chef","phone":"9876543211","password":"replace-this","role":"chef","photo":null}
+```
+
+Roles are admin, chef and manager. Use 7–15 digits with an optional leading +
+and sign in with the same format. New passwords require at least 8 characters
+and at most 72 UTF-8 bytes. For an optional photo, upload an image via
+`POST /api/upload` and pass its returned URL as photo. Profiles include
+lastLogin in UTC or null before first login. Permissions live in
+`backend/app/models/staff.py`. Set STAFF_TEST_PORT to a local test MongoDB
+port to include staff integration tests in unittest discovery.
 
 ### Android staff APK
 
@@ -85,6 +101,36 @@ The API rejects a database containing records for multiple legacy tenants.
 For shared databases, copy only Lavino's catalogue, addons, and orders to a
 dedicated database before starting the service. The app leaves the legacy
 MongoDB collections and data in place.
+
+### Orders and kitchen stock
+
+Start the updated backend before using the updated clients. On startup it
+imports existing orders into kitchen batches once. Legacy completed and
+served orders become Ready, preparing becomes Cooking, and delivered orders
+remain Delivered. The import is recorded separately from staff activity.
+The old Kitchen screen's sample quantities are excluded.
+
+Use **Kitchen → + Request → Display Stock** to prepare inventory. Choose
+a cake and weight, then move quantities through Pending and Cooking.
+Only finished display cakes are available for Direct Take. The menu's online
+ordering switch remains independent so cakes can still be made to order.
+
+Scheduled orders can reserve matching stock, oldest batch first. Web orders
+reserve automatically. Any shortage creates a linked request. Use **Customer
+Order** in Kitchen to schedule some or all of that request. In Orders, a
+staff member can also edit a scheduled order to reserve newly available
+stock for quantities that have yet to enter Cooking.
+
+The staff app polls authenticated `GET /api/kitchen?since=<revision>`.
+The backend stores orders, kitchen batches and a recoverable pending commit
+in the `orders`, `kitchen` and `production` collections. Back up and restore
+these together. Clients submit a stable request ID for retries and send the
+batch revision with each quantity change.
+
+Run the workflow and concurrency tests against a local test MongoDB instance
+from `backend/` with
+`STAFF_TEST_PORT=27017 .venv/bin/python -m unittest discover -s tests`.
+The tests use temporary databases.
 
 ### Local demo
 
@@ -223,25 +269,19 @@ available for staff validation through the API or in MenuApp under
 adjust and preview the crop on the device, then submit one image for
 search.
 
-On the customer web menu, open the top-bar scanner and choose a photo.
-**Find cake outlines** marks detected cakes on the photo and shows the
-selected cake on a gray background. Tap a numbered marker to change the
-selection, then choose **Search with this mask** or **Search original**.
-Direct photo search also works without running segmentation.
+On the customer web menu, open the top-bar scanner to start the live camera.
+The browser samples the preview locally and uploads a JPEG after the view
+settles or changes substantially. Outlines appear over the video. Choose a
+numbered marker to identify another cake in the frame. Closing the scanner
+stops the camera. Camera access requires HTTPS or localhost and permission
+from the browser.
 
-The web app sends one multipart `image` to `POST /api/menu/identify/segment`
-for outlines and mask previews, or `POST /api/menu/identify` for a match.
-Segmentation uses the same optional backend model configuration as the
-staff app. Both public endpoints share a limit of 60 requests per minute
-and four concurrent requests per backend process, returning HTTP 429
-when busy.
-
-Choose **Live camera** to scan from a continuous camera preview. The
-browser samples the preview locally and uploads a JPEG after the view
-settles or changes substantially. Outlines appear over the live video.
-The selected cake's masked JPEG is the input to recognition. Switching
-back to **Upload photo** or closing the scanner stops the camera. Camera
-access requires HTTPS or localhost and the browser's camera permission.
+The scanner sends frames to `POST /api/menu/identify/live` for outlines
+and the first match. When that route is unavailable on an older backend, it
+uses `POST /api/menu/identify/segment` for outlines and
+`POST /api/menu/identify` for matching. These public endpoints share a
+limit of 60 requests per minute and four concurrent requests per backend
+process, returning HTTP 429 when busy.
 
 Run the search tests from `backend/` with
 `.venv/bin/python -m unittest discover -s tests -v`.

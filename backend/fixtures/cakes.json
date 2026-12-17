@@ -1,0 +1,18 @@
+[
+  {"categoryName": "Cakes", "name": "Chocolate Truffle", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Arabian Delight", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Almond Bubble", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Red Velvet with Cream Cheese", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Red Velvet", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Malai Kulfi", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Butterscotch", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Red Vanchoo", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Milk Vanchoo", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Belgian Chocolate", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "White Truffle", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Choco Red", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Milky Nut", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "White Nut", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "White Forest", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]},
+  {"categoryName": "Cakes", "name": "Black Forest", "variants": [{"weight": "0.5 kg", "price": 1}, {"weight": "1 kg", "price": 2}]}
+]

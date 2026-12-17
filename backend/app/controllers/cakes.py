@@ -9,6 +9,7 @@ from fastapi import Depends, HTTPException, Request
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from starlette.concurrency import run_in_threadpool
 
+from ..services.cake_search import invalidate_references
 from ..common import fail, log, now, response
 from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert
@@ -116,6 +117,7 @@ def create_cake(body=Depends(read_body), database=Depends(db)):
     }
     try:
         cake = insert(database.cakes, values)
+        invalidate_references()
         status = 201
     except DuplicateKeyError:
         cake = database.cakes.find_one(identity) if identity else None
@@ -217,6 +219,7 @@ async def add_image(
         log.warning("Could not confirm cake image enrollment (%s)", type(exc).__name__)
         fail(503, "Could not confirm image enrollment. Retry with the same photo.")
     if result.matched_count:
+        invalidate_references()
         if source_photo_url:
             # Masking and embedding can finish after an item edit removed the source.
             item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1, "referenceImageUrls": 1})
@@ -225,6 +228,7 @@ async def add_image(
                     "$pull": {"images": {"image_id": entry["image_id"], "source_photo_url": source_photo_url}},
                     "$set": {"updatedAt": now()},
                 })
+                invalidate_references()
                 fail(422, "The original menu photo was removed before its reference was saved.")
         return image_response(cake_id, entry, 201)
 
@@ -282,6 +286,7 @@ async def replace_image(
         log.warning("Could not confirm cake image replacement (%s)", type(exc).__name__)
         fail(503, "Could not confirm photo replacement. Retry with the same photo.")
 
+    invalidate_references()
     obsolete = previous if result.matched_count else entry
     try:
         # Imported menu items can still use the previous reference as a public photo.

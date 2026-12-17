@@ -1,0 +1,233 @@
+// src/screens/OrdersHubScreen.jsx
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
+import { Ionicons } from '@expo/vector-icons';
+import { COLORS, concentricRadius, TYPE } from '../theme/colors';
+import { useApp } from '../context/AppContext';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
+import { Header } from '../components/Header';
+import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
+import { OrdersScreen } from './OrdersScreen';
+import { AnalyticsScreen } from './AnalyticsScreen';
+import { HistoryScreen } from './HistoryScreen';
+
+const ORDER_SEGMENTS = [
+  { key: 'orders', label: 'Orders', icon: 'receipt-outline' },
+  { key: 'analytics', label: 'Analytics', icon: 'stats-chart-outline' },
+  { key: 'history', label: 'History', icon: 'archive-outline' },
+];
+
+const SEGMENT_PADDING = 4;
+const INNER_SEGMENT_RADIUS = 16;
+const OUTER_SEGMENT_RADIUS = concentricRadius(INNER_SEGMENT_RADIUS, SEGMENT_PADDING);
+
+export const OrdersHubScreen = () => {
+  const { stats } = useApp();
+  const { reducedMotion } = useAccessibilityPrefs();
+  const [activeSection, setActiveSection] = useState('orders');
+  const [layouts, setLayouts] = useState({});
+
+  const pillX = useSharedValue(0);
+  const pillW = useSharedValue(0);
+
+  useEffect(() => {
+    const activeLayout = layouts[activeSection];
+    if (!activeLayout) return;
+
+    if (reducedMotion || pillW.get() === 0) {
+      pillX.set(activeLayout.x);
+      pillW.set(activeLayout.width);
+      return;
+    }
+
+    pillX.set(
+      withSpring(activeLayout.x, {
+        duration: 250,
+        dampingRatio: 0.88,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+    pillW.set(
+      withSpring(activeLayout.width, {
+        duration: 250,
+        dampingRatio: 0.88,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+  }, [activeSection, layouts, reducedMotion, pillX, pillW]);
+
+  const pillStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: pillX.get() }],
+    width: pillW.get(),
+    opacity: pillW.get() > 0 ? 1 : 0,
+  }));
+
+  return (
+    <View style={styles.root}>
+      {/* Ambient studio washes so Liquid Glass chrome refracts soft depth */}
+      <View pointerEvents="none" style={styles.ambientTop} />
+      <View pointerEvents="none" style={styles.ambientBottom} />
+
+      <Header />
+
+      {/* Floating Liquid Glass Segmented Switcher */}
+      <View style={styles.segmentWrap}>
+        <LiquidGlassSurface
+          radius={OUTER_SEGMENT_RADIUS}
+          intensity={64}
+          tone="light"
+          blurTarget={null}
+          contentStyle={styles.segmentInner}
+        >
+          <View style={styles.segmentBar}>
+            <Animated.View pointerEvents="none" style={[styles.activePill, pillStyle]} />
+
+            {ORDER_SEGMENTS.map((seg) => {
+              const active = activeSection === seg.key;
+              const showPendingBadge = seg.key === 'orders' && stats.pendingCount > 0;
+              return (
+                <Pressable
+                  key={seg.key}
+                  onLayout={(e) => {
+                    const { x, width } = e.nativeEvent.layout;
+                    setLayouts((prev) => {
+                      const prevL = prev[seg.key];
+                      if (prevL && prevL.x === x && prevL.width === width) return prev;
+                      return { ...prev, [seg.key]: { x, width } };
+                    });
+                  }}
+                  style={styles.segmentBtn}
+                  onPress={() => {
+                    if (activeSection !== seg.key) {
+                      Haptics.selectionAsync().catch(() => {});
+                      setActiveSection(seg.key);
+                    }
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Ionicons
+                    name={seg.icon}
+                    size={15}
+                    color={active ? COLORS.primaryDark : COLORS.textSecondary}
+                  />
+                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                    {seg.label}
+                  </Text>
+                  {showPendingBadge && (
+                    <View style={styles.pendingPill}>
+                      <Text style={styles.pendingPillText}>{stats.pendingCount}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+        </LiquidGlassSurface>
+      </View>
+
+      <View style={styles.contentWrap}>
+        {activeSection === 'orders' ? (
+          <OrdersScreen embedded />
+        ) : activeSection === 'analytics' ? (
+          <AnalyticsScreen embedded />
+        ) : (
+          <HistoryScreen embedded />
+        )}
+      </View>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    position: 'relative',
+  },
+  ambientTop: {
+    position: 'absolute',
+    top: -60,
+    right: -70,
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    backgroundColor: COLORS.ambientPurple,
+  },
+  ambientBottom: {
+    position: 'absolute',
+    bottom: 20,
+    left: -80,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: COLORS.ambientGold,
+  },
+  segmentWrap: {
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    paddingBottom: 6,
+  },
+  segmentInner: {
+    padding: SEGMENT_PADDING,
+  },
+  segmentBar: {
+    flexDirection: 'row',
+    position: 'relative',
+    alignItems: 'center',
+  },
+  activePill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: INNER_SEGMENT_RADIUS,
+    backgroundColor: 'rgba(255, 255, 255, 0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.95)',
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: INNER_SEGMENT_RADIUS,
+    gap: 5,
+    zIndex: 1,
+  },
+  segmentText: {
+    ...TYPE.caption,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  segmentTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+  },
+  pendingPill: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 9,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pendingPillText: {
+    ...TYPE.tabular,
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.textWhite,
+  },
+  contentWrap: {
+    flex: 1,
+  },
+});

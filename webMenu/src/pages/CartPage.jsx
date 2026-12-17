@@ -1,8 +1,8 @@
 // webMenu/src/pages/CartPage.jsx
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Plus, Minus, Trash2, ShoppingBag, ChevronRight, Gift } from "lucide-react";
-import { useCart } from "../context/CartContext";
+import { Plus, Minus, Trash2, ShoppingBag, ChevronRight, CakeSlice } from "lucide-react";
+import { useCart } from "../context/useCart";
 import { AppHeader } from "../components/AppHeader";
 
 export const CartPage = () => {
@@ -11,67 +11,66 @@ export const CartPage = () => {
 
   return (
     <div
-      className={`min-h-screen bg-canvas text-foreground transition-all ${
-        cart.length > 0 ? "pb-32" : "pb-16"
+      className={`min-h-screen bg-canvas text-foreground ${
+        cart.length > 0 ? "pb-32 md:pb-16" : "pb-16"
       }`}
     >
-      {/* Top Header */}
       <AppHeader
-        title="Your Cake Cart"
-        subtitle="Lavino Cake Studio • Cherupuzha"
+        title="Your cake box"
+        subtitle="Lavino Cake Studio, Cherupuzha"
         backTo="/"
-        backLabel="Return to Menu"
-        maxWidthClass="max-w-2xl"
+        backLabel="Back to menu"
+        maxWidthClass="max-w-4xl"
         rightSlot={
           cartCount > 0 ? (
             <button
               type="button"
               onClick={clearCart}
-              className="text-xs font-bold text-danger hover:bg-danger-light px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+              className="text-xs font-semibold text-danger hover:bg-danger-light px-3 py-1.5 rounded-full transition-colors cursor-pointer"
             >
-              Clear Cart
+              Clear box
             </button>
           ) : null
         }
       />
 
-      {/* Main Content */}
-      <main className="max-w-2xl mx-auto px-4 pt-4">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 pt-6">
         {cart.length === 0 ? (
-          <div className="bg-white rounded-3xl p-12 text-center border border-divider-light shadow-[0_1px_3px_rgba(26,16,43,0.05)] my-6">
-            <div className="w-20 h-20 rounded-2xl bg-primary-light text-primary flex items-center justify-center mx-auto mb-4">
-              <ShoppingBag className="w-9 h-9" />
+          <div className="bg-white rounded-3xl p-12 text-center border border-divider my-6 max-w-lg mx-auto">
+            <div className="w-16 h-16 rounded-2xl bg-primary-soft text-primary flex items-center justify-center mx-auto mb-4">
+              <ShoppingBag className="w-8 h-8" />
             </div>
-            <h2 className="font-extrabold text-xl text-foreground">Your Cart is Empty</h2>
-            <p className="text-xs text-muted mt-1 max-w-sm mx-auto">
-              You haven&apos;t selected any cakes yet. Browse our freshly baked collection and treat yourself!
+            <h2 className="font-display font-semibold text-2xl text-foreground">
+              Your cake box is empty
+            </h2>
+            <p className="text-sm text-secondary mt-2 max-w-sm mx-auto leading-relaxed">
+              Browse our freshly baked cakes, cheesecakes, and pastries to build a pickup order.
             </p>
             <Link
               to="/"
-              className="inline-flex items-center gap-2 mt-6 px-6 py-3 bg-primary hover:bg-primary-hover text-white font-extrabold text-sm rounded-xl shadow-[0_3px_10px_rgba(62,15,141,0.22)] transition-all active:scale-95"
+              className="inline-flex items-center gap-2 mt-6 px-6 py-3 bg-primary hover:bg-primary-hover text-white font-semibold text-sm rounded-full transition-all active:scale-95"
             >
-              <span>Explore Cake Menu</span>
+              <span>Browse the menu</span>
               <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
         ) : (
-          <div className="space-y-4">
-            {/* Selected Items Card */}
-            <div className="bg-white rounded-2xl p-4 border border-divider-light shadow-[0_1px_3px_rgba(26,16,43,0.05)] space-y-3">
-              <div className="flex items-center justify-between border-b border-divider-light pb-2.5">
-                <h2 className="text-xs font-extrabold text-secondary uppercase tracking-wider">
-                  Selected Cakes ({cartCount})
+          <div className="grid grid-cols-1 md:grid-cols-[1fr_320px] gap-6 items-start">
+            {/* Selected Cakes List */}
+            <section className="bg-white rounded-2xl border border-divider overflow-hidden">
+              <div className="px-5 py-4 border-b border-divider-light flex items-center justify-between">
+                <h2 className="font-display font-semibold text-lg text-foreground">
+                  Selected cakes
                 </h2>
-                <span className="text-[11px] font-bold text-primary-dark bg-primary-soft border border-primary-border px-2.5 py-0.5 rounded-full">
-                  Cake Studio &amp; Kitchen
+                <span className="text-xs font-medium text-secondary tabular-nums">
+                  {cartCount} {cartCount === 1 ? "item" : "items"}
                 </span>
               </div>
 
-              <div className="divide-y divide-divider-light">
+              <div className="divide-y divide-divider-light px-5">
                 {cart.map((item) => (
-                  <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                    {/* Item Thumbnail */}
-                    <div className="w-14 h-14 rounded-xl overflow-hidden bg-surface-alt shrink-0 border border-divider-light flex items-center justify-center">
+                  <div key={item.id} className="py-4 flex items-center justify-between gap-3.5">
+                    <div className="w-16 h-16 rounded-xl overflow-hidden bg-surface-alt shrink-0 border border-divider-light flex items-center justify-center">
                       {item.image ? (
                         <img
                           src={item.image}
@@ -79,115 +78,130 @@ export const CartPage = () => {
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <div className="w-full h-full bg-primary-light flex items-center justify-center">
-                          <Gift className="w-6 h-6 text-primary" />
-                        </div>
+                        <CakeSlice className="w-6 h-6 text-primary/60" />
                       )}
                     </div>
 
-                    {/* Item Info */}
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <p className="font-bold text-sm text-foreground truncate">{item.name}</p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-display font-semibold text-base text-foreground truncate">
+                          {item.name}
+                        </p>
                         {item.variant && (
-                          <span className="bg-primary-light text-primary-dark text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border border-primary-border">
+                          <span className="bg-surface-alt text-primary-dark text-xs font-semibold px-2 py-0.5 rounded-full border border-divider">
                             {item.variant}
                           </span>
                         )}
                       </div>
-                      <p className="text-xs font-semibold text-primary-dark mt-0.5">
-                        ₹{item.price} each • Subtotal: ₹{item.price * item.quantity}
+                      <p className="text-xs text-secondary mt-1 tabular-nums">
+                        ₹{item.price} each — Subtotal ₹{item.price * item.quantity}
                       </p>
                     </div>
 
-                    {/* Quantity Controls */}
-                    <div className="flex items-center bg-primary-soft rounded-lg border border-primary-border">
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center bg-surface-alt rounded-full border border-divider p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(item.id, -1)}
+                          aria-label={item.quantity === 1 ? `Remove ${item.name}` : `Decrease ${item.name} quantity`}
+                          className="w-7 h-7 flex items-center justify-center text-primary-dark hover:bg-white rounded-full active:scale-95 transition-colors cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="w-7 text-center font-bold text-xs text-foreground tabular-nums">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => item.quantity < 5 && updateQuantity(item.id, 1)}
+                          disabled={item.quantity >= 5}
+                          aria-label={`Increase ${item.name} quantity`}
+                          className={`w-7 h-7 flex items-center justify-center rounded-full transition-colors ${
+                            item.quantity >= 5
+                              ? "text-disabled cursor-not-allowed"
+                              : "text-primary-dark hover:bg-white active:scale-95 cursor-pointer"
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => updateQuantity(item.id, -1)}
-                        className="w-7 h-7 flex items-center justify-center text-primary-dark hover:bg-primary-light rounded-l active:scale-95 cursor-pointer"
-                        title={item.quantity === 1 ? "Deselect / Remove" : "Decrease"}
+                        onClick={() => removeFromCart(item.id)}
+                        aria-label={`Remove ${item.name}`}
+                        className="p-2 text-muted hover:text-danger hover:bg-danger-light rounded-full transition-colors cursor-pointer"
                       >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="w-7 text-center font-extrabold text-xs text-primary-dark">
-                        {item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => item.quantity < 5 && updateQuantity(item.id, 1)}
-                        disabled={item.quantity >= 5}
-                        className={`w-7 h-7 flex items-center justify-center rounded-r transition-colors ${
-                          item.quantity >= 5
-                            ? "text-disabled cursor-not-allowed bg-primary-soft/50"
-                            : "text-primary-dark hover:bg-primary-light active:scale-95 cursor-pointer"
-                        }`}
-                        title={item.quantity >= 5 ? "Max 5 reached" : "Increase"}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-
-                    {/* Delete Item */}
-                    <button
-                      type="button"
-                      onClick={() => removeFromCart(item.id)}
-                      className="p-1.5 text-muted hover:text-danger hover:bg-danger-light/60 rounded-lg transition-colors cursor-pointer"
-                      title="Remove item"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
                   </div>
                 ))}
               </div>
-            </div>
+            </section>
 
-            {/* Bill Summary */}
-            <div className="bg-white rounded-2xl p-4 border border-divider-light shadow-[0_1px_3px_rgba(26,16,43,0.05)] space-y-2.5">
-              <h2 className="text-xs font-extrabold text-secondary uppercase tracking-wider">
-                Bill Details
+            {/* Bill Summary & Desktop CTA */}
+            <aside className="bg-white rounded-2xl p-5 border border-divider space-y-4 md:sticky md:top-24">
+              <h2 className="font-display font-semibold text-lg text-foreground border-b border-divider-light pb-3">
+                Order summary
               </h2>
-              <div className="flex justify-between text-xs text-secondary">
-                <span>Item Total ({cartCount} {cartCount === 1 ? "item" : "items"})</span>
-                <span className="font-semibold text-foreground">₹{cartTotal}</span>
+
+              <div className="space-y-2.5 text-sm">
+                <div className="flex justify-between text-secondary">
+                  <span>
+                    Items ({cartCount})
+                  </span>
+                  <span className="font-semibold text-foreground tabular-nums">₹{cartTotal}</span>
+                </div>
+                <div className="flex justify-between text-secondary">
+                  <span>Studio box &amp; packaging</span>
+                  <span className="font-semibold text-success">Free</span>
+                </div>
               </div>
-              <div className="flex justify-between text-xs text-secondary">
-                <span>Bakery Packaging</span>
-                <span className="font-bold text-[#047857]">FREE</span>
+
+              <div className="border-t border-dashed border-divider pt-3 flex justify-between items-baseline">
+                <span className="text-sm font-semibold text-foreground">Total to pay</span>
+                <span className="font-display text-2xl font-semibold text-primary-dark tabular-nums">
+                  ₹{cartTotal}
+                </span>
               </div>
-              <div className="border-t border-dashed border-divider pt-2.5 flex justify-between items-center text-base font-black text-foreground">
-                <span>Total Amount to Pay</span>
-                <span className="text-primary-dark text-lg">₹{cartTotal}</span>
-              </div>
-            </div>
+
+              <button
+                type="button"
+                onClick={() => navigate("/checkout")}
+                className="hidden md:flex w-full py-3.5 px-5 bg-primary hover:bg-primary-hover text-white font-semibold rounded-full text-sm shadow-[0_6px_18px_rgba(54,13,122,0.24)] transition-all active:scale-[0.99] items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Continue to checkout</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+
+              <Link
+                to="/"
+                className="block text-center text-xs font-semibold text-secondary hover:text-primary transition-colors pt-1"
+              >
+                Add more cakes
+              </Link>
+            </aside>
           </div>
         )}
       </main>
 
-      {/* Fixed Sticky Bottom Continue Bar */}
+      {/* Mobile Sticky Continue Bar */}
       {cart.length > 0 && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-divider-light shadow-[0_-6px_24px_rgba(26,16,43,0.1)] p-3 sm:p-4">
-          <div className="max-w-2xl mx-auto">
+        <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-divider p-3.5">
+          <div className="max-w-xl mx-auto">
             <button
               type="button"
               onClick={() => navigate("/checkout")}
-              className="w-full py-3.5 sm:py-4 px-5 sm:px-6 bg-gradient-to-r from-primary via-primary-hover to-primary-dark hover:from-primary-hover hover:to-primary-deep text-white font-extrabold rounded-2xl text-base shadow-[0_6px_20px_rgba(26,16,43,0.22)] transition-all active:scale-[0.98] flex items-center justify-between border border-primary-border-strong/40 cursor-pointer"
+              className="w-full py-3.5 px-5 bg-primary hover:bg-primary-hover text-white font-semibold rounded-full text-sm shadow-[0_8px_22px_rgba(54,13,122,0.28)] transition-all active:scale-[0.99] flex items-center justify-between cursor-pointer"
             >
-              <div className="text-left">
-                <p className="text-[11px] uppercase tracking-wider text-primary-border font-bold">
-                  Next: Enter Customer Details
-                </p>
-                <p className="text-base font-black">
-                  Place Order • ₹{cartTotal}{" "}
-                  <span className="text-xs font-normal text-primary-border/90 ml-1">
-                    ({cartCount} {cartCount === 1 ? "cake" : "cakes"})
-                  </span>
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 bg-white text-primary-dark px-4 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm shadow-xs hover:bg-primary-soft shrink-0">
-                <span>Continue</span>
-                <ChevronRight className="w-4 h-4 text-primary" />
-              </div>
+              <span className="tabular-nums">
+                ₹{cartTotal} for {cartCount} {cartCount === 1 ? "cake" : "cakes"}
+              </span>
+              <span className="flex items-center gap-1 bg-white text-primary-dark px-3.5 py-1.5 rounded-full text-xs font-bold">
+                <span>Checkout</span>
+                <ChevronRight className="w-3.5 h-3.5 text-primary" />
+              </span>
             </button>
           </div>
         </div>

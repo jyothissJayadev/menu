@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
-import { CartProvider, useCart } from "./context/CartContext";
+import { CartProvider } from "./context/CartContext";
+import { useCart } from "./context/useCart";
 import { ServerStatusProvider } from "./context/ServerStatusContext";
 import { ServerStatusBanner } from "./components/ServerStatusBanner";
 import { MenuPage } from "./pages/MenuPage";

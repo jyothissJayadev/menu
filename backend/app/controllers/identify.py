@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from ..common import fail, log
 from ..middleware.request_body import read_image
 from ..models.database import db
-from ..services.cake_search import identify_cake, load_references
+from ..services.cake_search import identify_cake, cached_references
 from ..services.embeddings import MAX_BYTES, embed_image, prepare_image
 from .uploads import uploaded_image
 
@@ -36,17 +36,23 @@ async def public_search_slot():
 
 
 async def identify_image(request, database, raw):
+    start = monotonic()
     jpeg, _, _ = await run_in_threadpool(prepare_image, raw)
     try:
-        matrix, references = await run_in_threadpool(load_references, database.cakes)
+        matrix, references = await run_in_threadpool(cached_references, database.cakes)
     except PyMongoError as exc:
         log.warning("Could not load cake references (%s)", type(exc).__name__)
         fail(503, "Cake search is unavailable.")
+    ready = monotonic()
     query = None
     if references:
         vector = await embed_image(request.app.state.voyage, jpeg, "query")
         query = np.asarray(vector, dtype=np.float32)
-    return await run_in_threadpool(identify_cake, query, matrix, references)
+    embedded = monotonic()
+    result = await run_in_threadpool(identify_cake, query, matrix, references)
+    log.info("Cake search prepare+references %.0fms embedding %.0fms match %.0fms",
+             (ready-start)*1000, (embedded-ready)*1000, (monotonic()-embedded)*1000)
+    return result
 
 
 def submitted_image(submission):
@@ -74,11 +80,13 @@ async def public_segment(submission=Depends(read_image)):
     return await segment_submission(submission, retry_center=False)
 
 
-async def public_live_scan(request: Request, submission=Depends(read_image), database=Depends(db)):
+async def public_live_scan(request: Request, submission=Depends(read_image), database=Depends(db), outline_only: bool = False):
     from ..services.cake_segmentation import segment_photo
 
+    start = monotonic()
     scene = await run_in_threadpool(segment_photo, submitted_image(submission), include_preview=False)
-    if scene["cakes"]:
+    log.info("Live segmentation %.0fms", (monotonic()-start)*1000)
+    if scene["cakes"] and not outline_only:
         first_cake = scene["cakes"][0]
         try:
             result = await identify_image(request, database, b64decode(first_cake["crop"]))

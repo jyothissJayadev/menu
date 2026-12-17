@@ -33,7 +33,7 @@ export function registerApiCallbacks(callbacks) {
 }
 
 /**
- * Fetch wrapper that falls back to EXPO_PUBLIC_API_FALLBACK_URL when configured
+ * Fetch wrapper that falls back to the current build’s optional fallback URL
  * and the primary origin is unreachable.
  */
 async function fetchWithFallback(url, options = {}, timeoutMs = ENV.API_TIMEOUT_MS, allowFallback = true) {
@@ -55,7 +55,7 @@ async function fetchWithFallback(url, options = {}, timeoutMs = ENV.API_TIMEOUT_
       });
       clearTimeout(timer);
       return res;
-    } catch (_) {
+    } catch {
       clearTimeout(timer);
       const fallbackUrl = `${FALLBACK_ORIGIN}${url.slice(PRIMARY_ORIGIN.length)}`;
       const fallbackController = new AbortController();
@@ -142,7 +142,7 @@ export async function checkHealth(timeoutMs = ENV.HEALTH_TIMEOUT_MS) {
     try {
       const errJson = await res.json();
       errorMessage = errJson.error || errJson.message || errorMessage;
-    } catch (_) {}
+    } catch { /* Keep the HTTP status message for non-JSON responses. */ }
 
     return {
       ok: false,
@@ -198,7 +198,7 @@ export async function apiRequest(endpoint, options = {}, timeoutMs = ENV.API_TIM
       try {
         const errJson = await res.json();
         serverErrorMsg = errJson.error || errJson.message || serverErrorMsg;
-      } catch (_) {}
+      } catch { /* Keep the HTTP status message for non-JSON responses. */ }
 
       if (apiCallbacks.onInternalError) {
         apiCallbacks.onInternalError({
@@ -219,7 +219,7 @@ export async function apiRequest(endpoint, options = {}, timeoutMs = ENV.API_TIM
       try {
         const errJson = await res.json();
         clientErrorMsg = errJson.error || errJson.message || clientErrorMsg;
-      } catch (_) {}
+      } catch { /* Keep the HTTP status message for non-JSON responses. */ }
 
       const clientErr = new Error(clientErrorMsg);
       clientErr.status = res.status;
@@ -267,11 +267,16 @@ export async function apiRequest(endpoint, options = {}, timeoutMs = ENV.API_TIM
 
 let staffToken = null;
 let refreshToken = null;
+let staffUser = null;
 let refreshRequest = null;
 let onSessionExpired = null;
 
 export function hasStaffSession() {
   return Boolean(staffToken);
+}
+
+export function getCurrentUser() {
+  return staffUser;
 }
 
 function authRequest(endpoint, body) {
@@ -281,6 +286,7 @@ function authRequest(endpoint, body) {
 function clearSession() {
   staffToken = null;
   refreshToken = null;
+  staffUser = null;
   refreshRequest = null;
   onSessionExpired = null;
   return clearRefreshToken();
@@ -293,10 +299,12 @@ function refreshAccessToken() {
 
   const request = (async () => {
     try {
-      const { token } = await authRequest('/auth/refresh', { refreshToken: current });
+      const data = await authRequest('/auth/refresh', { refreshToken: current });
+      const token = data?.token;
       if (!token) throw new Error('The server did not return a staff session.');
       if (refreshToken !== current) return null;
       staffToken = token;
+      if (data.user) staffUser = data.user;
       return token;
     } catch (err) {
       if (err.status !== 401) throw err;
@@ -333,6 +341,7 @@ export async function login(phone, password, onExpired) {
   await saveRefreshToken(data.refreshToken);
   staffToken = data.token;
   refreshToken = data.refreshToken;
+  staffUser = data.user || null;
   onSessionExpired = onExpired;
 }
 
@@ -572,3 +581,22 @@ export function replaceCakeReference(cakeId, imageId, body) {
     Math.max(ENV.API_TIMEOUT_MS, 45000)
   );
 }
+
+export async function getStaffDirectory() {
+  const session = refreshToken;
+  const users = await apiRequest('/users');
+  const profile = users.find(user => user.id === staffUser?.id);
+  if (!profile || session !== refreshToken) throw new Error('Could not load your staff profile.');
+  staffUser = profile;
+  return { profile, employees: users.filter(user => user.id !== profile.id) };
+}
+
+export function createStaffUser(user) {
+  return apiRequest('/users', { method: 'POST', body: JSON.stringify(user) });
+}
+
+export const getBoard = (revision) => apiRequest(`/kitchen?since=${revision}`);
+export const saveBatch = (data, id) => apiRequest(id ? `/kitchen/${id}` : '/kitchen', {
+  method: id ? 'PATCH' : 'POST',
+  body: JSON.stringify(data),
+});

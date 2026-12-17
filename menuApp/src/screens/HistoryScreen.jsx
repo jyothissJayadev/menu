@@ -14,14 +14,17 @@ import {
   SafeAreaView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurTargetView } from 'expo-blur';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { useScreenBlurTarget } from '../context/BlurTargetContext';
 import { Header } from '../components/Header';
 import { StatusBadge } from '../components/StatusBadge';
 import { OrderDetailModal } from '../components/OrderDetailModal';
 
-export const HistoryScreen = () => {
+export const HistoryScreen = ({ embedded = false }) => {
   const { orders, customers } = useApp();
+  const blurTargetRef = useScreenBlurTarget();
   const [activeSegment, setActiveSegment] = useState('orders'); // 'orders' | 'customers'
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -119,12 +122,13 @@ export const HistoryScreen = () => {
     }
   };
 
+  const Wrapper = embedded ? View : SafeAreaView;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <Header
-        title="History & Customers"
-        subtitle="Search past order archives and recurring customer data"
-      />
+    <Wrapper style={[styles.safeArea, embedded && styles.safeAreaEmbedded]}>
+      {!embedded && <Header />}
+
+      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
 
       {/* Segmented Controller */}
       <View style={styles.segmentContainer}>
@@ -335,7 +339,7 @@ export const HistoryScreen = () => {
 
                 {item.favoriteItem && (
                   <View style={styles.favoriteBadge}>
-                    <Ionicons name="heart" size={12} color="#E11D48" />
+                    <Ionicons name="heart" size={12} color={COLORS.rose} />
                     <Text style={styles.favoriteText}>
                       Favorite: <Text style={{ fontWeight: '700' }}>{item.favoriteItem}</Text>
                     </Text>
@@ -360,7 +364,8 @@ export const HistoryScreen = () => {
         visible={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
       />
-    </SafeAreaView>
+      </BlurTargetView>
+    </Wrapper>
   );
 };
 
@@ -368,6 +373,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  safeAreaEmbedded: {
+    backgroundColor: 'transparent',
   },
   segmentContainer: {
     flexDirection: 'row',
@@ -449,7 +457,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 40,
+    paddingBottom: 112,
   },
   dateHeaderContainer: {
     flexDirection: 'row',
@@ -662,7 +670,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 10,
     gap: 6,
-    backgroundColor: '#FFF1F2',
+    backgroundColor: COLORS.roseLight,
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
@@ -670,7 +678,7 @@ const styles = StyleSheet.create({
   },
   favoriteText: {
     fontSize: 11,
-    color: '#BE123C',
+    color: COLORS.roseText,
   },
   emptyContainer: {
     alignItems: 'center',

@@ -67,8 +67,6 @@ def snapshot_items(database, items, *, allow_unavailable=False, existing_items=N
                 })
                 continue
             fail(409, "A cake in this order is no longer available. Refresh the menu and try again.")
-        if not allow_unavailable and item.get("available") is False:
-            fail(409, "A cake in this order is no longer available. Refresh the menu and try again.")
         price = (item.get("offerPrice") if item.get("offer") else None) or item["price"]
         if weight:
             variant = next((entry for entry in item.get("variants") or [] if entry["weight"] == weight), None)

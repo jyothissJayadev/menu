@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -10,17 +8,28 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import Animated, {
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, FONTS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS, TYPE } from '../theme/colors';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
+import { PressableScale } from '../components/PressableScale';
 
-const USE_NATIVE = Platform.OS !== 'web';
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
 export function StaffSignInScreen({ onSignIn }) {
   const insets = useSafeAreaInsets();
+  const { reducedMotion } = useAccessibilityPrefs();
+
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -28,20 +37,30 @@ export function StaffSignInScreen({ onSignIn }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const [entrance] = useState(() => new Animated.Value(0));
+  const entrance = useSharedValue(reducedMotion ? 1 : 0);
 
   useEffect(() => {
-    Animated.timing(entrance, {
-      toValue: 1,
-      duration: 420,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: USE_NATIVE,
-    }).start();
-  }, [entrance]);
+    if (reducedMotion) {
+      entrance.set(1);
+      return;
+    }
+    entrance.set(
+      withTiming(1, {
+        duration: 320,
+        easing: EASE_OUT,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+  }, [reducedMotion, entrance]);
+
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: (1 - entrance.get()) * 16 }],
+  }));
 
   const submit = async () => {
     if (busy) return;
     if (!phone.trim() || !password) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       setError('Enter your phone number and password.');
       return;
     }
@@ -49,48 +68,39 @@ export function StaffSignInScreen({ onSignIn }) {
     setError('');
     try {
       await onSignIn(phone.trim(), password);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch (err) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       setError(err.message || 'Could not sign in.');
     } finally {
       setBusy(false);
     }
   };
 
-  const sheetTranslateY = entrance.interpolate({
-    inputRange: [0, 1],
-    outputRange: [22, 0],
-  });
-
   return (
     <View style={styles.page}>
-      {/* Luxury Deep Purple Hero Band */}
       <View style={[styles.hero, { paddingTop: Math.max(insets.top, 20) + 18 }]}>
         <View style={styles.heroGlowRight} />
         <View style={styles.heroGlowLeft} />
 
         <View style={styles.heroContent}>
-          <Image source={require('../../assets/icon.png')} style={styles.logoFrame} accessibilityLabel="Lavino logo" />
+          <Image
+            source={require('../../assets/White Folded L on Deep Purple.png')}
+            style={styles.logoFrame}
+            accessibilityLabel="Lavino logo"
+          />
           <Text style={styles.brandTitle}>Lavino</Text>
           <View style={styles.atelierPill}>
-            <Text style={styles.atelierPillText}>STAFF ATELIER PORTAL</Text>
+            <Text style={styles.atelierPillText}>Staff Atelier Portal</Text>
           </View>
         </View>
       </View>
 
-      {/* Rising Alabaster Sheet with Form Top & Login Button Bottom */}
       <KeyboardAvoidingView
         style={styles.keyboardWrap}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <Animated.View
-          style={[
-            styles.sheet,
-            {
-              opacity: entrance,
-              transform: [{ translateY: sheetTranslateY }],
-            },
-          ]}
-        >
+        <Animated.View style={[styles.sheet, sheetAnimatedStyle]}>
           <ScrollView
             contentContainerStyle={[
               styles.sheetScroll,
@@ -100,7 +110,6 @@ export function StaffSignInScreen({ onSignIn }) {
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.sheetInner}>
-              {/* Upper Form Fields */}
               <View style={styles.formSection}>
                 <Text style={styles.heading}>Welcome back</Text>
                 <Text style={styles.subheading}>
@@ -108,7 +117,7 @@ export function StaffSignInScreen({ onSignIn }) {
                 </Text>
 
                 <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>PHONE NUMBER</Text>
+                  <Text style={styles.label}>Phone number</Text>
                   <View
                     style={[
                       styles.inputBox,
@@ -137,19 +146,19 @@ export function StaffSignInScreen({ onSignIn }) {
                       editable={!busy}
                     />
                     {phone.length > 0 && !busy && (
-                      <TouchableOpacity
+                      <PressableScale
                         onPress={() => setPhone('')}
                         accessibilityLabel="Clear phone number"
-                        hitSlop={8}
+                        hitSlop={12}
                       >
                         <Ionicons name="close-circle" size={18} color={COLORS.textLight} />
-                      </TouchableOpacity>
+                      </PressableScale>
                     )}
                   </View>
                 </View>
 
                 <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>PASSWORD</Text>
+                  <Text style={styles.label}>Password</Text>
                   <View
                     style={[
                       styles.inputBox,
@@ -178,17 +187,17 @@ export function StaffSignInScreen({ onSignIn }) {
                       onSubmitEditing={submit}
                       editable={!busy}
                     />
-                    <TouchableOpacity
+                    <PressableScale
                       onPress={() => setShowPassword((prev) => !prev)}
                       accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                      hitSlop={8}
+                      hitSlop={12}
                     >
                       <Ionicons
                         name={showPassword ? 'eye-off-outline' : 'eye-outline'}
                         size={19}
                         color={COLORS.textSecondary}
                       />
-                    </TouchableOpacity>
+                    </PressableScale>
                   </View>
                 </View>
 
@@ -200,27 +209,25 @@ export function StaffSignInScreen({ onSignIn }) {
                 ) : null}
               </View>
 
-              {/* Bottom-Pinned Login Action */}
               <View style={styles.bottomSection}>
-                <TouchableOpacity
+                <PressableScale
                   style={[styles.button, busy && styles.buttonBusy]}
                   onPress={submit}
                   disabled={busy}
-                  accessibilityRole="button"
+                  haptic="light"
                   accessibilityLabel="Sign In"
-                  activeOpacity={0.86}
                 >
                   {busy ? (
                     <ActivityIndicator color={COLORS.textWhite} />
                   ) : (
                     <View style={styles.buttonInner}>
-                      <Text style={styles.buttonText}>Sign In</Text>
+                      <Text style={styles.buttonText}>Sign in</Text>
                       <Ionicons name="arrow-forward" size={18} color={COLORS.textWhite} />
                     </View>
                   )}
-                </TouchableOpacity>
+                </PressableScale>
 
-                <Text style={styles.footerNote}>Lavino Cake Studio • Cherupuzha</Text>
+                <Text style={styles.footerNote}>Lavino Cake Studio · Cherupuzha</Text>
               </View>
             </View>
           </ScrollView>
@@ -237,7 +244,7 @@ const styles = StyleSheet.create({
   },
   hero: {
     backgroundColor: COLORS.primary,
-    paddingBottom: 34,
+    paddingBottom: 32,
     paddingHorizontal: 24,
     alignItems: 'center',
     overflow: 'hidden',
@@ -265,28 +272,32 @@ const styles = StyleSheet.create({
   heroContent: {
     alignItems: 'center',
   },
-  logoFrame: { width: 68, height: 68, marginBottom: 14 },
+  logoFrame: {
+    width: 68,
+    height: 68,
+    borderRadius: 18,
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
   brandTitle: {
     fontFamily: FONTS.display,
     color: COLORS.textWhite,
     fontSize: 30,
     fontWeight: '700',
-    letterSpacing: 3,
+    letterSpacing: 1.5,
   },
   atelierPill: {
     marginTop: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(182, 138, 74, 0.45)',
+    borderColor: 'rgba(182, 138, 74, 0.5)',
   },
   atelierPillText: {
+    ...TYPE.caption,
     color: COLORS.primaryBorder,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.8,
   },
   keyboardWrap: {
     flex: 1,
@@ -315,27 +326,24 @@ const styles = StyleSheet.create({
   },
   heading: {
     fontFamily: FONTS.display,
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: '700',
     color: COLORS.textPrimary,
     letterSpacing: -0.3,
   },
   subheading: {
+    ...TYPE.subhead,
     marginTop: 6,
     marginBottom: 26,
-    fontSize: 13,
-    lineHeight: 19,
     color: COLORS.textSecondary,
-    fontWeight: '500',
   },
   fieldGroup: {
     marginBottom: 18,
   },
   label: {
+    ...TYPE.footnote,
+    fontWeight: '600',
     color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1,
     marginBottom: 8,
   },
   inputBox: {
@@ -345,14 +353,13 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
     borderWidth: 1.2,
-    borderRadius: 14,
+    borderRadius: 16,
     minHeight: 52,
     paddingHorizontal: 14,
     ...SHADOWS.sm,
   },
   inputBoxFocused: {
     borderColor: COLORS.primary,
-    backgroundColor: COLORS.surface,
     ...SHADOWS.md,
   },
   input: {
@@ -368,9 +375,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     backgroundColor: COLORS.dangerLight,
-    borderColor: '#F5B8B8',
+    borderColor: COLORS.dangerBorder,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
     marginTop: 2,
@@ -378,15 +385,14 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     color: COLORS.danger,
-    fontSize: 12,
-    fontWeight: '600',
+    ...TYPE.caption,
   },
   bottomSection: {
     paddingTop: 12,
   },
   button: {
     backgroundColor: COLORS.primary,
-    borderRadius: 16,
+    borderRadius: 27,
     minHeight: 54,
     justifyContent: 'center',
     alignItems: 'center',
@@ -403,16 +409,12 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: COLORS.textWhite,
-    fontSize: 15,
-    fontWeight: '800',
-    letterSpacing: 0.4,
+    ...TYPE.headline,
   },
   footerNote: {
     marginTop: 14,
     textAlign: 'center',
-    fontSize: 11,
-    fontWeight: '600',
+    ...TYPE.caption,
     color: COLORS.textLight,
-    letterSpacing: 0.4,
   },
 });

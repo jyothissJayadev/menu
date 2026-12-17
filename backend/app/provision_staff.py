@@ -1,4 +1,4 @@
-"""Create or rotate Lavino's shared staff account in the configured database."""
+"""Create or rotate Lavino's initial admin account in the configured database."""
 
 import argparse
 import os
@@ -22,7 +22,7 @@ def account(phone):
         raise ValueError("Password must have at least 4 characters and at most 72 UTF-8 bytes.")
     return {
         "phone": phone,
-        "name": os.getenv("LAVINO_STAFF_NAME") or "Lavino Staff",
+        "name": os.getenv("LAVINO_STAFF_NAME") or "Lavino Admin",
         "password": bcrypt.hashpw(raw, bcrypt.gensalt()).decode(),
     }
 
@@ -33,16 +33,16 @@ def main():
     args = parser.parse_args()
     phone = (args.phone or "").strip()
     if not phone:
-        parser.error("Provide the shared account phone number with --phone.")
+        parser.error("Provide the admin account phone number with --phone.")
     try:
-        shared = account(phone)
+        admin = account(phone)
     except ValueError as error:
         parser.error(str(error))
     with new_client() as client:
         db = database(client)
         verify_single_shop(db)
-        provision(db, shared)
-    print("Lavino shared staff account provisioned.")
+        provision(db, admin)
+    print("Lavino initial admin account provisioned.")
 
 
 if __name__ == "__main__":

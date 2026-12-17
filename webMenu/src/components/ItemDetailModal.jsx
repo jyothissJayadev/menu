@@ -1,24 +1,24 @@
 // webMenu/src/components/ItemDetailModal.jsx
 import React, { useState, useEffect } from "react";
-import { X, Plus, Minus, ShoppingBag, Sparkles, Check, Gift } from "lucide-react";
-import { useCart } from "../context/CartContext";
+import { X, Plus, Minus, ShoppingBag, Check, CakeSlice } from "lucide-react";
+import { PickupStatus } from "./PickupStatus";
+import { useCart } from "../context/useCart";
 
-export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
+export const ItemDetailModal = ({ item, initialWeight, isOpen, onClose, categories = [] }) => {
   const { cart, setItemQuantity, removeFromCart } = useCart();
 
   const hasVariants = Boolean(item && Array.isArray(item.variants) && item.variants.length > 0);
 
-  const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
+  const [weight, setWeight] = useState(initialWeight);
+  const currentVariant = hasVariants ? item.variants.find(v => v.weight === weight) : null;
   const [quantity, setQuantity] = useState(() => {
     if (!item) return 1;
-    const initialVariant = hasVariants ? item.variants[0] : null;
-    const initialCartId = initialVariant ? `${item.id}_${initialVariant.weight}` : item.id;
+    const initialCartId = currentVariant ? `${item.id}_${currentVariant.weight}` : item.id;
     const existing = cart.find((c) => c.id === initialCartId);
     return existing ? existing.quantity : 1;
   });
   const [addedAnimation, setAddedAnimation] = useState(false);
 
-  const currentVariant = hasVariants ? item.variants[selectedVariantIndex] : null;
   const currentPrice = currentVariant
     ? (currentVariant.offerPrice || currentVariant.price)
     : item ? item.price : 0;
@@ -31,7 +31,6 @@ export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
 
   const existingInCart = cart.find((c) => c.id === cartItemId);
 
-  // Lock body scroll when open
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = "hidden";
@@ -43,7 +42,6 @@ export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
     };
   }, [isOpen]);
 
-  // Handle ESC key to close
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === "Escape" && isOpen) {
@@ -57,10 +55,10 @@ export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
   if (!isOpen || !item) return null;
 
   const categoryObj = categories.find((c) => String(c.id) === String(item.categoryId));
-  const categoryName = categoryObj ? categoryObj.name : "Cake Special";
+  const categoryName = categoryObj ? categoryObj.name : "Cake special";
 
   const handleSelectVariant = (idx) => {
-    setSelectedVariantIndex(idx);
+    setWeight(item.variants[idx].weight);
     const nextVariant = item.variants[idx] || null;
     const nextCartId = nextVariant ? `${item.id}_${nextVariant.weight}` : item.id;
     const nextExisting = cart.find((c) => c.id === nextCartId);
@@ -97,125 +95,122 @@ export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
     setTimeout(() => {
       setAddedAnimation(false);
       onClose();
-    }, 400);
+    }, 380);
   };
 
   const totalPrice = currentPrice * quantity;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-foreground/60 backdrop-blur-xs transition-opacity animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-foreground/55 backdrop-blur-xs transition-opacity animate-in fade-in"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="item-detail-title"
     >
       <div
-        className="relative bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-divider-light shadow-[0_12px_32px_rgba(26,16,43,0.22)] overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[90vh] animate-in slide-in-from-bottom-6 sm:zoom-in-95"
+        className="relative bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-divider shadow-[0_20px_48px_rgba(23,11,40,0.24)] overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[90vh] animate-in slide-in-from-bottom-6 sm:zoom-in-95"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Floating Close Button */}
+        {/* Close button */}
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-foreground/45 hover:bg-foreground/65 backdrop-blur-md text-white flex items-center justify-center transition-all shadow-md cursor-pointer"
-          title="Close"
+          aria-label="Close cake details"
+          className="absolute top-3.5 right-3.5 z-20 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-foreground border border-divider/60 flex items-center justify-center transition-colors shadow-sm cursor-pointer"
         >
-          <X className="w-5 h-5" />
+          <X className="w-4.5 h-4.5" />
         </button>
 
-        {/* Scrollable Container */}
+        {/* Scrollable body */}
         <div className="overflow-y-auto flex-1 overscroll-contain">
-          {/* Large Cake Photo Header */}
-          <div className="relative w-full h-64 sm:h-72 bg-primary-light flex items-center justify-center overflow-hidden">
+          {/* Cake photo */}
+          <div className="relative w-full min-h-[200px] bg-surface-alt flex items-center justify-center overflow-hidden">
             {item.image ? (
               <img
                 src={item.image}
                 alt={item.name}
-                className="w-full h-full object-cover"
+                className="w-full h-auto max-h-[52vh] sm:max-h-[420px] object-contain block"
               />
             ) : (
-              <div className="text-center p-8 flex flex-col items-center">
-                <div className="w-20 h-20 rounded-2xl bg-white/80 border border-primary-border flex items-center justify-center mb-3 shadow-xs">
-                  <Gift className="w-10 h-10 text-primary" />
+              <div className="text-center p-10 flex flex-col items-center">
+                <div className="w-16 h-16 rounded-2xl bg-white border border-divider flex items-center justify-center mb-2.5">
+                  <CakeSlice className="w-8 h-8 text-primary" />
                 </div>
-                <span className="text-xs text-primary-dark font-bold uppercase tracking-wider">{item.name}</span>
+                <span className="text-xs text-secondary font-medium">{item.name}</span>
               </div>
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-foreground/60 via-transparent to-transparent pointer-events-none" />
 
-            {/* Badges on image */}
-            <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-white">
-              <span className="bg-primary/90 backdrop-blur-md text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg uppercase tracking-wider shadow">
+            <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-2 pointer-events-none">
+              <span className="bg-white/95 text-foreground text-xs font-semibold px-3 py-1 rounded-full shadow-sm border border-divider/60">
                 {categoryName}
               </span>
               {item.originalPrice && !currentVariant && (
-                <span className="bg-danger text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
-                  <span>SPECIAL OFFER</span>
+                <span className="bg-gold text-white text-xs font-semibold px-3 py-1 rounded-full shadow-sm">
+                  Special price
                 </span>
               )}
             </div>
           </div>
 
-          {/* Details Content */}
-          <div className="p-5 sm:p-6 space-y-4">
-            {/* Title & Pricing */}
+          {/* Content */}
+          <div className="p-5 sm:p-6 space-y-5">
             <div>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-foreground leading-tight">
-                {item.name}
-              </h2>
-              <div className="flex items-baseline gap-2.5 mt-1.5">
-                <span className="text-2xl font-black text-primary-dark">₹{currentPrice}</span>
+              <div className="flex items-start justify-between gap-3">
+                <h2
+                  id="item-detail-title"
+                  className="font-display text-2xl font-semibold text-foreground leading-snug"
+                >
+                  {item.name}
+                </h2>
+                {existingInCart && (
+                  <span className="shrink-0 text-xs font-semibold text-success bg-success-light px-2.5 py-1 rounded-full">
+                    {existingInCart.quantity} in box
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-baseline gap-2.5 mt-2 tabular-nums">
+                <span className="text-2xl font-bold text-primary-dark">₹{currentPrice}</span>
                 {item.originalPrice && !currentVariant && (
                   <span className="text-sm text-muted line-through">
                     ₹{item.originalPrice}
                   </span>
                 )}
-                {existingInCart && (
-                  <span className="ml-auto text-xs font-bold text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-0.5 rounded-full">
-                    {existingInCart.quantity} in cart
-                  </span>
-                )}
               </div>
             </div>
 
-            {/* Description */}
+            <PickupStatus stock={(currentVariant || item).stock} />
             {item.description ? (
-              <div className="bg-primary-soft border border-primary-border rounded-2xl p-3.5">
-                <h3 className="text-xs font-extrabold text-primary-dark uppercase tracking-wider mb-1">
-                  Cake Description &amp; Flavor
-                </h3>
-                <p className="text-sm text-secondary leading-relaxed font-normal">
-                  {item.description}
-                </p>
-              </div>
+              <p className="text-sm text-secondary leading-relaxed max-w-[65ch]">
+                {item.description}
+              </p>
             ) : null}
 
-            {/* Weight / Size Variants Chips */}
             {hasVariants && (
-              <div className="space-y-2 pt-1">
-                <label className="text-xs font-extrabold text-foreground uppercase tracking-wider block">
-                  Select Cake Weight / Size *
-                </label>
+              <div className="space-y-2.5 pt-2 border-t border-divider-light">
+                <p className="text-xs font-semibold text-secondary">
+                  Choose cake weight
+                </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {item.variants.map((v, idx) => {
-                    const isSelected = selectedVariantIndex === idx;
+                    const isSelected = currentVariant?.weight === v.weight;
                     const vPrice = v.offerPrice || v.price;
                     return (
                       <button
                         key={idx}
                         type="button"
                         onClick={() => handleSelectVariant(idx)}
-                        className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                        className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                           isSelected
-                            ? "bg-primary text-white border-primary shadow-md font-extrabold scale-[1.02]"
-                            : "bg-primary-soft/60 hover:bg-primary-light text-foreground border-primary-border font-bold"
+                            ? "bg-primary text-white border-primary shadow-xs"
+                            : "bg-surface-alt/60 hover:bg-primary-soft text-foreground border-divider"
                         }`}
                       >
-                        <p className="text-xs">{v.weight}</p>
-                        <p
-                          className={`text-sm mt-0.5 ${
-                            isSelected ? "text-primary-light" : "text-primary-dark font-extrabold"
-                          }`}
-                        >
+                        <p className={`text-xs font-medium ${isSelected ? "text-primary-border" : "text-secondary"}`}>
+                          {v.weight}
+                        </p>
+                        <p className={`text-sm font-bold tabular-nums mt-0.5 ${isSelected ? "text-white" : "text-foreground"}`}>
                           ₹{vPrice}
                         </p>
                       </button>
@@ -225,55 +220,48 @@ export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
               </div>
             )}
 
-            {/* Quantity Selector Section */}
-            <div className="flex items-center justify-between pt-3 border-t border-divider-light">
+            {/* Quantity selector */}
+            <div className="flex items-center justify-between pt-4 border-t border-divider-light">
               <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-secondary uppercase tracking-wider block">
-                    Quantity
-                  </span>
-                  <span className="text-[10px] bg-primary-light text-primary-dark border border-primary-border font-extrabold px-1.5 py-0.5 rounded">
-                    Max 5
-                  </span>
-                </div>
-                <span className="text-xs font-semibold mt-0.5 block">
-                  {quantity === 0 ? (
-                    <span className="text-danger font-bold">Cake Deselected</span>
-                  ) : (
-                    <span className="text-primary-dark">
-                      Subtotal: ₹{totalPrice} {quantity === 5 && <span className="text-muted font-normal">(Max limit)</span>}
-                    </span>
-                  )}
-                </span>
+                <p className="text-sm font-semibold text-foreground">
+                  Quantity
+                </p>
+                <p className="text-xs text-secondary mt-0.5 tabular-nums">
+                  {quantity === 0
+                    ? "Removed from box"
+                    : quantity === 5
+                    ? `₹${totalPrice} (maximum 5 per order)`
+                    : `Subtotal ₹${totalPrice}`}
+                </p>
               </div>
 
-              <div className="flex items-center bg-surface-alt rounded-xl p-1 border border-divider">
+              <div className="flex items-center bg-surface-alt rounded-full p-1 border border-divider">
                 <button
                   type="button"
                   onClick={handleDecrease}
                   disabled={quantity === 0}
-                  className={`w-9 h-9 rounded-lg shadow-xs flex items-center justify-center transition-all ${
+                  aria-label="Decrease quantity"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${
                     quantity === 0
-                      ? "bg-surface-alt text-disabled cursor-not-allowed"
-                      : "bg-white text-primary-dark hover:bg-primary-soft active:scale-95 cursor-pointer"
+                      ? "text-disabled cursor-not-allowed"
+                      : "bg-white text-foreground hover:bg-primary-light active:scale-95 shadow-xs cursor-pointer"
                   }`}
-                  title={quantity === 1 ? "Deselect cake" : "Decrease quantity"}
                 >
                   <Minus className="w-4 h-4" />
                 </button>
-                <span className={`w-10 text-center font-black text-sm ${quantity === 0 ? "text-danger" : "text-foreground"}`}>
+                <span className={`w-10 text-center font-bold text-sm tabular-nums ${quantity === 0 ? "text-danger" : "text-foreground"}`}>
                   {quantity}
                 </span>
                 <button
                   type="button"
                   onClick={handleIncrease}
                   disabled={quantity >= 5}
-                  className={`w-9 h-9 rounded-lg shadow-xs flex items-center justify-center transition-all ${
+                  aria-label="Increase quantity"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${
                     quantity >= 5
-                      ? "bg-surface-alt text-disabled cursor-not-allowed"
-                      : "bg-white text-primary-dark hover:bg-primary-soft active:scale-95 cursor-pointer"
+                      ? "text-disabled cursor-not-allowed"
+                      : "bg-white text-foreground hover:bg-primary-light active:scale-95 shadow-xs cursor-pointer"
                   }`}
-                  title={quantity >= 5 ? "Maximum 5 cakes" : "Increase quantity"}
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -282,49 +270,41 @@ export const ItemDetailModal = ({ item, isOpen, onClose, categories = [] }) => {
           </div>
         </div>
 
-        {/* Footer Add To Cart Action */}
-        <div className="p-4 sm:p-5 bg-white border-t border-divider-light shadow-[0_-4px_16px_rgba(26,16,43,0.06)] shrink-0">
-          {item.available === false ? (
+        {/* Footer action */}
+        <div className="p-4 sm:p-5 bg-white border-t border-divider shrink-0">
+          {quantity === 0 ? (
             <button
               type="button"
-              disabled={true}
-              className="w-full py-3.5 px-6 rounded-2xl font-bold text-sm bg-surface-alt text-muted border border-divider cursor-not-allowed flex items-center justify-center gap-2"
+              disabled
+              className="w-full py-3.5 px-6 rounded-full font-semibold text-sm bg-surface-alt text-muted border border-divider cursor-not-allowed"
             >
-              <span>Currently Sold Out / Unavailable</span>
-            </button>
-          ) : quantity === 0 ? (
-            <button
-              type="button"
-              disabled={true}
-              className="w-full py-3.5 px-6 rounded-2xl font-bold text-sm bg-surface-alt text-muted border border-divider cursor-not-allowed flex items-center justify-center gap-2"
-            >
-              <span>Cake Deselected • Select 1 to 5 to Add</span>
+              Select at least 1 cake to add
             </button>
           ) : (
             <button
               type="button"
               onClick={handleAddToCart}
-              className={`w-full py-3.5 px-6 rounded-2xl font-extrabold text-sm flex items-center justify-between shadow-lg transition-all active:scale-[0.98] cursor-pointer ${
+              className={`w-full py-3.5 px-6 rounded-full font-semibold text-sm flex items-center justify-between transition-all active:scale-[0.99] cursor-pointer ${
                 addedAnimation
-                  ? "bg-success text-white shadow-success/30"
-                  : "bg-primary hover:bg-primary-hover text-white shadow-primary/25"
+                  ? "bg-success text-white"
+                  : "bg-primary hover:bg-primary-hover text-white shadow-[0_6px_18px_rgba(54,13,122,0.24)]"
               }`}
             >
-              <div className="flex items-center gap-2">
+              <span className="flex items-center gap-2">
                 {addedAnimation ? (
-                  <Check className="w-5 h-5 animate-bounce" />
+                  <Check className="w-4.5 h-4.5" />
                 ) : (
-                  <ShoppingBag className="w-5 h-5" />
+                  <ShoppingBag className="w-4.5 h-4.5" />
                 )}
                 <span>
                   {addedAnimation
-                    ? "Added to Cart!"
+                    ? "Added to cart"
                     : existingInCart
-                    ? `Update Cart (${quantity})`
-                    : `Add ${quantity} to Cart`}
+                    ? `Update cart (${quantity})`
+                    : `Add to cart (${quantity})`}
                 </span>
-              </div>
-              <span className="text-base font-black">₹{totalPrice}</span>
+              </span>
+              <span className="font-bold tabular-nums">₹{totalPrice}</span>
             </button>
           )}
         </div>

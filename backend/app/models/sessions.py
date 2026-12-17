@@ -17,6 +17,7 @@ def create_session(database, account):
     entry = {
         "_id": uuid4().hex,
         "tokenHash": digest(token),
+        "userId": account["_id"],
         "version": account["version"],
         "expiresAt": now() + REFRESH_LIFETIME,
     }
@@ -24,17 +25,17 @@ def create_session(database, account):
     return entry["_id"], token
 
 
-def find_session(database, token, account):
+def find_session(database, token):
     return database.staff_sessions.find_one(
-        {"tokenHash": digest(token), "version": account["version"], "expiresAt": {"$gt": now()}},
-        {"_id": 1},
+        {"tokenHash": digest(token), "expiresAt": {"$gt": now()}},
+        {"userId": 1, "version": 1},
     )
 
 
-def session_active(database, session_id, version):
+def session_active(database, session_id, account):
     return database.staff_sessions.find_one(
-        {"_id": session_id, "version": version, "expiresAt": {"$gt": now()}},
-        {"_id": 1},
+        {"_id": session_id, "userId": account["_id"], "version": account["version"], "expiresAt": {"$gt": now()}},
+        {"userId": 1, "version": 1},
     ) is not None
 
 

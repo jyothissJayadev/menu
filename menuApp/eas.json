@@ -10,8 +10,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://backendlav.atomics.design/api",
-        "EXPO_PUBLIC_BASE_URL": "https://backendlav.atomics.design"
+        "EXPO_PUBLIC_PRODUCTION_API_URL": "https://backendlav.atomics.design/api"
       }
     }
   }

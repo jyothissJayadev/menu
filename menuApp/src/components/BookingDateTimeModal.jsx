@@ -1,5 +1,5 @@
 // src/components/BookingDateTimeModal.jsx
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -9,6 +9,7 @@ import {
   ScrollView,
   Platform,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 
@@ -21,6 +22,8 @@ const MONTH_NAMES = [
 const HOURS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
 const MINUTES = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
 const PERIODS = ['AM', 'PM'];
+const WHEEL_ITEM_HEIGHT = 40;
+const WHEEL_WINDOW_HEIGHT = WHEEL_ITEM_HEIGHT * 3;
 
 function formatISO(year, monthIndex, day) {
   return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -99,14 +102,123 @@ function parseTime(str) {
   return { hour: '04', minute: '00', period: 'PM' };
 }
 
-const DrumWheelColumn = ({ items, value, onChange, label }) => {
+const DrumWheelColumn = ({ items, value, onChange, label, onScrollLock }) => {
+  const scrollRef = useRef(null);
+  const isUserDraggingRef = useRef(false);
+  const programmaticTargetRef = useRef(null);
+  const programmaticTimerRef = useRef(null);
+  const webSnapTimerRef = useRef(null);
+
   const selectedIndex = items.indexOf(value) !== -1 ? items.indexOf(value) : 0;
-  const prevItem = selectedIndex > 0 ? items[selectedIndex - 1] : null;
-  const nextItem = selectedIndex < items.length - 1 ? items[selectedIndex + 1] : null;
+
+  useEffect(() => {
+    if (isUserDraggingRef.current || programmaticTargetRef.current !== null) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({
+        y: selectedIndex * WHEEL_ITEM_HEIGHT,
+        animated: false,
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedIndex, items.length]);
+
+  useEffect(() => {
+    return () => {
+      if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+      if (webSnapTimerRef.current) clearTimeout(webSnapTimerRef.current);
+    };
+  }, []);
+
+  const scrollToIndex = (targetIdx, animated = true) => {
+    const clamped = Math.max(0, Math.min(items.length - 1, targetIdx));
+    programmaticTargetRef.current = clamped;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticTargetRef.current = null;
+    }, 350);
+
+    if (items[clamped] !== value) {
+      Haptics.selectionAsync().catch(() => {});
+      onChange(items[clamped]);
+    }
+    scrollRef.current?.scrollTo({
+      y: clamped * WHEEL_ITEM_HEIGHT,
+      animated,
+    });
+  };
 
   const step = (delta) => {
-    const nextIdx = Math.max(0, Math.min(items.length - 1, selectedIndex + delta));
-    onChange(items[nextIdx]);
+    scrollToIndex(selectedIndex + delta, true);
+  };
+
+  const commitOffset = (offsetY, snapIfNeeded = false) => {
+    const idx = Math.max(0, Math.min(items.length - 1, Math.round(offsetY / WHEEL_ITEM_HEIGHT)));
+    if (items[idx] && items[idx] !== value) {
+      Haptics.selectionAsync().catch(() => {});
+      onChange(items[idx]);
+    }
+    if (snapIfNeeded) {
+      const targetY = idx * WHEEL_ITEM_HEIGHT;
+      if (Math.abs(offsetY - targetY) > 1) {
+        scrollRef.current?.scrollTo({ y: targetY, animated: true });
+      }
+    }
+  };
+
+  const handleScroll = (e) => {
+    const offsetY = e.nativeEvent.contentOffset.y;
+    const idx = Math.max(0, Math.min(items.length - 1, Math.round(offsetY / WHEEL_ITEM_HEIGHT)));
+
+    if (programmaticTargetRef.current !== null) {
+      if (Math.abs(offsetY - programmaticTargetRef.current * WHEEL_ITEM_HEIGHT) <= 2) {
+        programmaticTargetRef.current = null;
+      }
+      return;
+    }
+
+    if (items[idx] && items[idx] !== value) {
+      Haptics.selectionAsync().catch(() => {});
+      onChange(items[idx]);
+    }
+
+    if (Platform.OS === 'web') {
+      if (webSnapTimerRef.current) clearTimeout(webSnapTimerRef.current);
+      webSnapTimerRef.current = setTimeout(() => {
+        commitOffset(offsetY, true);
+      }, 90);
+    }
+  };
+
+  const handleScrollBeginDrag = () => {
+    isUserDraggingRef.current = true;
+    programmaticTargetRef.current = null;
+    onScrollLock?.(true);
+  };
+
+  const handleScrollEndDrag = (e) => {
+    onScrollLock?.(false);
+    const vy = e.nativeEvent.velocity?.y ?? 0;
+    if (Math.abs(vy) < 0.05) {
+      isUserDraggingRef.current = false;
+      commitOffset(e.nativeEvent.contentOffset.y, true);
+    }
+  };
+
+  const handleMomentumScrollEnd = (e) => {
+    isUserDraggingRef.current = false;
+    onScrollLock?.(false);
+    commitOffset(e.nativeEvent.contentOffset.y, true);
+  };
+
+  const handleWheelLayout = () => {
+    if (!isUserDraggingRef.current && programmaticTargetRef.current === null) {
+      scrollRef.current?.scrollTo({
+        y: selectedIndex * WHEEL_ITEM_HEIGHT,
+        animated: false,
+      });
+    }
   };
 
   return (
@@ -117,6 +229,7 @@ const DrumWheelColumn = ({ items, value, onChange, label }) => {
         onPress={() => step(-1)}
         disabled={selectedIndex === 0}
         activeOpacity={0.7}
+        accessibilityLabel={`Previous ${label}`}
       >
         <Ionicons
           name="chevron-up"
@@ -125,28 +238,53 @@ const DrumWheelColumn = ({ items, value, onChange, label }) => {
         />
       </TouchableOpacity>
 
-      <View style={styles.wheelWindow}>
-        <TouchableOpacity
-          style={styles.wheelSlot}
-          disabled={!prevItem}
-          onPress={() => prevItem && onChange(prevItem)}
-          activeOpacity={0.7}
+      <View
+        style={styles.wheelWindow}
+        onTouchStart={() => onScrollLock?.(true)}
+        onTouchEnd={() => {
+          if (!isUserDraggingRef.current) onScrollLock?.(false);
+        }}
+        onTouchCancel={() => {
+          isUserDraggingRef.current = false;
+          onScrollLock?.(false);
+        }}
+      >
+        <View pointerEvents="none" style={styles.wheelHighlightBand} />
+        <ScrollView
+          ref={scrollRef}
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled
+          snapToInterval={WHEEL_ITEM_HEIGHT}
+          decelerationRate="fast"
+          bounces={false}
+          overScrollMode="never"
+          scrollEventThrottle={16}
+          onLayout={handleWheelLayout}
+          onScroll={handleScroll}
+          onScrollBeginDrag={handleScrollBeginDrag}
+          onScrollEndDrag={handleScrollEndDrag}
+          onMomentumScrollEnd={handleMomentumScrollEnd}
+          contentContainerStyle={styles.wheelScrollContent}
         >
-          <Text style={styles.wheelItemMuted}>{prevItem || ''}</Text>
-        </TouchableOpacity>
-
-        <View style={[styles.wheelSlot, styles.wheelSlotActive]}>
-          <Text style={styles.wheelItemActive}>{items[selectedIndex]}</Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.wheelSlot}
-          disabled={!nextItem}
-          onPress={() => nextItem && onChange(nextItem)}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.wheelItemMuted}>{nextItem || ''}</Text>
-        </TouchableOpacity>
+          {items.map((item, idx) => {
+            const isSelected = idx === selectedIndex;
+            return (
+              <TouchableOpacity
+                key={item}
+                style={styles.wheelSlot}
+                onPress={() => scrollToIndex(idx, true)}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                accessibilityLabel={`${label} ${item}`}
+              >
+                <Text style={isSelected ? styles.wheelItemActive : styles.wheelItemMuted}>
+                  {item}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
       <TouchableOpacity
@@ -154,6 +292,7 @@ const DrumWheelColumn = ({ items, value, onChange, label }) => {
         onPress={() => step(1)}
         disabled={selectedIndex === items.length - 1}
         activeOpacity={0.7}
+        accessibilityLabel={`Next ${label}`}
       >
         <Ionicons
           name="chevron-down"
@@ -176,10 +315,12 @@ export const BookingDateTimeModal = ({
   const [modalStep, setModalStep] = useState('date');
   const [draftDate, setDraftDate] = useState(initialDate || '');
   const [draftTime, setDraftTime] = useState(initialTime || '04:00 PM');
+  const [wheelLocked, setWheelLocked] = useState(false);
 
   useEffect(() => {
     if (visible) {
       setModalStep('date');
+      setWheelLocked(false);
       setDraftDate(initialDate || '');
       setDraftTime(initialTime && !initialTime.includes('ASAP') ? initialTime : '04:00 PM');
     }
@@ -285,7 +426,11 @@ export const BookingDateTimeModal = ({
             </>
           ) : (
             <>
-              <ScrollView style={styles.timeScroll} contentContainerStyle={styles.timeContent}>
+              <ScrollView
+                style={styles.timeScroll}
+                contentContainerStyle={styles.timeContent}
+                scrollEnabled={!wheelLocked}
+              >
                 {/* Selected Date Pill */}
                 <View style={styles.selectedDateBanner}>
                   <View style={styles.selectedDateLeft}>
@@ -306,7 +451,7 @@ export const BookingDateTimeModal = ({
                       <Text style={styles.readoutPeriodText}>{period}</Text>
                     </View>
                   </View>
-                  <Text style={styles.readoutHint}>Tap or step to set pickup time</Text>
+                  <Text style={styles.readoutHint}>Scroll, tap, or use arrows to set pickup time</Text>
                 </View>
 
                 {/* Alarm Drum Wheel */}
@@ -317,6 +462,7 @@ export const BookingDateTimeModal = ({
                       value={hour}
                       onChange={(h) => updateTime(h, minute, period)}
                       label="Hour"
+                      onScrollLock={setWheelLocked}
                     />
                     <Text style={styles.colon}>:</Text>
                     <DrumWheelColumn
@@ -324,6 +470,7 @@ export const BookingDateTimeModal = ({
                       value={minute}
                       onChange={(m) => updateTime(hour, m, period)}
                       label="Minute"
+                      onScrollLock={setWheelLocked}
                     />
                     <View style={{ width: 8 }} />
                     <DrumWheelColumn
@@ -331,6 +478,7 @@ export const BookingDateTimeModal = ({
                       value={period}
                       onChange={(p) => updateTime(hour, minute, p)}
                       label="AM/PM"
+                      onScrollLock={setWheelLocked}
                     />
                   </View>
                 </View>
@@ -479,7 +627,7 @@ const styles = StyleSheet.create({
   dayTextPast: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#BEAECF',
+    color: COLORS.disabled,
     textDecorationLine: 'line-through',
   },
   dayTextWeekend: {
@@ -597,21 +745,30 @@ const styles = StyleSheet.create({
   },
   wheelWindow: {
     width: 64,
-    alignItems: 'center',
+    height: WHEEL_WINDOW_HEIGHT,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  wheelSlot: {
-    width: '100%',
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wheelSlotActive: {
-    height: 42,
+  wheelHighlightBand: {
+    position: 'absolute',
+    top: WHEEL_ITEM_HEIGHT,
+    left: 0,
+    right: 0,
+    height: WHEEL_ITEM_HEIGHT,
     backgroundColor: 'rgba(109, 60, 196, 0.14)',
     borderTopWidth: 2,
     borderBottomWidth: 2,
     borderColor: COLORS.accent,
     borderRadius: 10,
+  },
+  wheelScrollContent: {
+    paddingVertical: WHEEL_ITEM_HEIGHT,
+  },
+  wheelSlot: {
+    width: '100%',
+    height: WHEEL_ITEM_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   wheelItemMuted: {
     fontSize: 14,

@@ -1,5 +1,5 @@
 // src/screens/MenuManagementScreen.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,6 @@ import {
   TouchableOpacity,
   ScrollView,
   Image,
-  Switch,
   Alert,
   Platform,
   SafeAreaView,
@@ -21,15 +20,16 @@ import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { Header } from '../components/Header';
 import { ItemFormModal } from '../components/ItemFormModal';
+import { MenuItemDetailModal } from '../components/MenuItemDetailModal';
 import { CakeRecognitionModal } from '../components/CakeRecognitionModal';
 import { resolveMediaUrl } from '../services/api';
 
-export const MenuManagementScreen = () => {
+export const MenuManagementScreen = ({ embedded = false }) => {
   const {
+    stock,
     categories,
     items,
     deleteItem,
-    toggleItemAvailability,
     reorderCategories,
     refreshData,
     isServerConnected,
@@ -37,13 +37,19 @@ export const MenuManagementScreen = () => {
     checkServerConnection,
     isCheckingConnection,
   } = useApp();
-  const [selectedCat, setSelectedCat] = useState('all');
+  const [categoryId, setSelectedCat] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [detailItemId, setDetailItemId] = useState(null);
   const [recognitionTarget, setRecognitionTarget] = useState(null);
   const [editingItem, setEditingItem] = useState(null);
   const [isReorderModalOpen, setIsReorderModalOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  const detailItem = useMemo(
+    () => items.find((i) => i._id === detailItemId) || null,
+    [items, detailItemId]
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -53,15 +59,7 @@ export const MenuManagementScreen = () => {
     setRefreshing(false);
   };
 
-  // If a category was deleted/pruned and was currently selected, reset filter to 'all'
-  useEffect(() => {
-    if (selectedCat !== 'all') {
-      const exists = categories.some((c) => c._id === selectedCat);
-      if (!exists) {
-        setSelectedCat('all');
-      }
-    }
-  }, [categories, selectedCat]);
+  const selectedCat = categories.some(c => c._id === categoryId) ? categoryId : 'all';
 
   // Categories sorted by sequential position
   const sortedCategories = useMemo(() => {
@@ -141,12 +139,11 @@ export const MenuManagementScreen = () => {
     return cat ? cat.name : 'Cake';
   };
 
+  const Wrapper = embedded ? View : SafeAreaView;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <Header
-        title="Menu & Cake Catalog"
-        subtitle="Manage categories, item order & web menu availability"
-      />
+    <Wrapper style={[styles.safeArea, embedded && styles.safeAreaEmbedded]}>
+      {!embedded && <Header />}
 
       {/* Top Search & Action Bar */}
       <View style={styles.topBar}>
@@ -253,14 +250,20 @@ export const MenuManagementScreen = () => {
             </View>
           </View>
         )}
-        renderItem={({ item }) => (
-          <View style={[styles.itemCard, !item.available && styles.itemCardDisabled]}>
+        renderItem={({ item }) => {
+          const coverUri = resolveMediaUrl(item.image || item.imageUrls?.[0]);
+          return (
+          <TouchableOpacity
+            style={styles.itemCard}
+            activeOpacity={0.85}
+            onPress={() => setDetailItemId(item._id)}
+          >
             <View style={styles.cardMain}>
               {/* Image Thumbnail */}
               <View style={styles.imageWrapper}>
-                {item.image ? (
+                {coverUri ? (
                   <Image
-                    source={{ uri: resolveMediaUrl(item.image) }}
+                    source={{ uri: coverUri }}
                     style={styles.thumbnail}
                     resizeMode="cover"
                   />
@@ -288,6 +291,9 @@ export const MenuManagementScreen = () => {
                   {item.name}
                 </Text>
 
+                <Text style={{ color: COLORS.primary, fontWeight: '600' }}>
+                  {stock(item._id)} available in kitchen
+                </Text>
                 {item.description ? (
                   <Text style={styles.itemDesc} numberOfLines={2}>
                     {item.description}
@@ -331,7 +337,10 @@ export const MenuManagementScreen = () => {
               accessibilityRole="button"
               accessibilityLabel={`View masked photos for ${item.name}`}
               style={styles.maskedPhotosButton}
-              onPress={() => setRecognitionTarget({ itemId: item._id })}
+              onPress={(e) => {
+                e?.stopPropagation?.();
+                setRecognitionTarget({ itemId: item._id });
+              }}
             >
               <Ionicons name="scan-outline" size={16} color={COLORS.primaryDark} />
               <Text style={styles.editBtnText}>View masked photos</Text>
@@ -339,34 +348,12 @@ export const MenuManagementScreen = () => {
 
             {/* Bottom Controls Bar */}
             <View style={styles.cardControls}>
-              {/* Quick Availability Switch */}
-              <View style={styles.stockToggle}>
-                <Switch
-                  value={item.available}
-                  onValueChange={() => toggleItemAvailability(item._id)}
-                  trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
-                  thumbColor={item.available ? COLORS.primary : '#ccc'}
-                  style={
-                    Platform.OS === 'web'
-                      ? { transform: [{ scale: 0.8 }] }
-                      : { transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }] }
-                  }
-                />
-                <Text
-                  style={[
-                    styles.stockStatusText,
-                    { color: item.available ? COLORS.success : COLORS.danger },
-                  ]}
-                >
-                  {item.available ? 'In Stock (Live)' : 'Sold Out'}
-                </Text>
-              </View>
-
               {/* Action Buttons */}
               <View style={styles.itemActions}>
                 <TouchableOpacity
                   style={styles.editBtn}
-                  onPress={() => {
+                  onPress={(e) => {
+                    e?.stopPropagation?.();
                     setEditingItem(item);
                     setIsModalOpen(true);
                   }}
@@ -377,14 +364,18 @@ export const MenuManagementScreen = () => {
 
                 <TouchableOpacity
                   style={styles.deleteBtn}
-                  onPress={() => handleDelete(item)}
+                  onPress={(e) => {
+                    e?.stopPropagation?.();
+                    handleDelete(item);
+                  }}
                 >
                   <Ionicons name="trash-outline" size={14} color={COLORS.danger} />
                 </TouchableOpacity>
               </View>
             </View>
-          </View>
-        )}
+          </TouchableOpacity>
+          );
+        }}
         renderSectionFooter={({ section }) => {
           if (section.data.length === 0) {
             return (
@@ -398,8 +389,8 @@ export const MenuManagementScreen = () => {
         ListEmptyComponent={
           isServerConnected === false ? (
             <View style={styles.emptyContainer}>
-              <View style={[styles.emptyIconBg, { backgroundColor: '#FEE2E2', marginBottom: 12, width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' }]}>
-                <Ionicons name="cloud-offline-outline" size={36} color="#DC2626" />
+              <View style={[styles.emptyIconBg, { backgroundColor: COLORS.dangerLight, marginBottom: 12, width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' }]}>
+                <Ionicons name="cloud-offline-outline" size={36} color={COLORS.danger} />
               </View>
               <Text style={styles.emptyTitle}>Server Not Connected</Text>
               <Text style={styles.emptySubtitle}>
@@ -407,7 +398,7 @@ export const MenuManagementScreen = () => {
               </Text>
               <TouchableOpacity
                 style={{
-                  backgroundColor: '#DC2626',
+                  backgroundColor: COLORS.danger,
                   paddingVertical: 10,
                   paddingHorizontal: 20,
                   borderRadius: 12,
@@ -419,8 +410,8 @@ export const MenuManagementScreen = () => {
                 onPress={checkServerConnection}
                 disabled={isCheckingConnection}
               >
-                <Ionicons name="refresh" size={16} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                <Ionicons name="refresh" size={16} color={COLORS.textWhite} />
+                <Text style={{ color: COLORS.textWhite, fontWeight: '700', fontSize: 13 }}>
                   {isCheckingConnection ? 'Connecting...' : 'Retry Connection'}
                 </Text>
               </TouchableOpacity>
@@ -435,6 +426,22 @@ export const MenuManagementScreen = () => {
             </View>
           )
         }
+      />
+
+      {/* Menu Item Detail Modal (matches webMenu ItemDetailModal) */}
+      <MenuItemDetailModal
+        item={detailItem}
+        visible={Boolean(detailItem)}
+        onClose={() => setDetailItemId(null)}
+        onEdit={(target) => {
+          setDetailItemId(null);
+          setEditingItem(target);
+          setIsModalOpen(true);
+        }}
+        onOpenMaskedPhotos={(target) => {
+          setDetailItemId(null);
+          setRecognitionTarget({ itemId: target._id });
+        }}
       />
 
       {/* Add / Edit Cake Modal */}
@@ -538,7 +545,7 @@ export const MenuManagementScreen = () => {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </Wrapper>
   );
 };
 
@@ -546,6 +553,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  safeAreaEmbedded: {
+    backgroundColor: 'transparent',
   },
   topBar: {
     flexDirection: 'row',
@@ -636,7 +646,7 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 40,
+    paddingBottom: 112,
   },
   sectionHeaderCard: {
     flexDirection: 'row',
@@ -718,10 +728,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     ...SHADOWS.sm,
-  },
-  itemCardDisabled: {
-    opacity: 0.72,
-    backgroundColor: COLORS.surfaceAlt,
   },
   cardMain: {
     flexDirection: 'row',
@@ -842,20 +848,11 @@ const styles = StyleSheet.create({
   cardControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: COLORS.borderLight,
-  },
-  stockToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  stockStatusText: {
-    fontSize: 12,
-    fontWeight: '700',
   },
   itemActions: {
     flexDirection: 'row',
@@ -992,7 +989,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: '#FFF',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: 'center',
@@ -1000,7 +997,7 @@ const styles = StyleSheet.create({
   },
   modalArrowBtnDisabled: {
     opacity: 0.35,
-    borderColor: '#E5E7EB',
+    borderColor: COLORS.borderLight,
   },
   reorderSheetFooter: {
     paddingHorizontal: 20,

@@ -3,6 +3,7 @@ from collections import defaultdict
 from fastapi import Depends
 from pymongo import UpdateOne
 
+from ..services.cake_search import invalidate_references
 from ..common import fail, now, oid, response
 from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert, update
@@ -11,6 +12,7 @@ from ..models.menu import (
     reference_photo_urls, remove_missing_photo_references, set_cover_image,
 )
 from ..services.storage import upload_image
+from ..services.production import atomic
 
 
 def get_menu(all: str = "", database=Depends(db)):
@@ -29,8 +31,22 @@ def menu_response(database, *, include_all, include_references=False):
     items = list(database.items.find({}, projection))
     if include_references:
         add_legacy_reference_urls(database, items)
+    def available():
+        stock = defaultdict(int)
+        for b in database.kitchen.find({"available": {"$gt": 0}}, {"itemId": 1, "variant": 1, "available": 1}):
+            stock[b["itemId"], b["variant"]] += b["available"]
+        return stock, []
+
+    stock = atomic(database, available)
     grouped = defaultdict(list)
     for item in items:
+        name = item.get("name") or ""
+        if name.lower().endswith(" cake"):
+            item["name"] = name[:-5].rstrip() or name
+        item["stock"] = stock[item["_id"], ""]
+        for variant in item.get("variants") or []:
+            variant["stock"] = stock[item["_id"], variant["weight"]]
+            item["stock"] += variant["stock"]
         if is_device_image(item.get("image")):
             item["image"] = ""
         grouped[item["categoryId"]].append(item)
@@ -162,6 +178,7 @@ def update_item(itemId: str, submission=Depends(read_image), database=Depends(db
         fail(404, "Item not found")
     if any(field in values for field in ("image", "imageUrls", "referenceImageUrls")):
         remove_missing_photo_references(database, item)
+        invalidate_references()
     prune_categories(database)
     item.pop("companyId", None)
     return response(item)

@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends
 
 from ..controllers import cakes, identify, uploads
 
-from ..middleware.auth import staff_account
+from ..middleware.auth import require_permission
 
-router = APIRouter(dependencies=[Depends(staff_account)])
+router = APIRouter(dependencies=[Depends(require_permission("uploads"))])
 
 router.add_api_route("/api/upload", uploads.upload, methods=["POST"])
 router.add_api_route("/api/identify", identify.identify, methods=["POST"])

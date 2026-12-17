@@ -200,7 +200,7 @@ export const OrderItemDetailModal = ({
                     <Ionicons
                       name="remove"
                       size={16}
-                      color={quantity === 0 ? '#BEAECF' : COLORS.primaryDark}
+                      color={quantity === 0 ? COLORS.disabled : COLORS.primaryDark}
                     />
                   </TouchableOpacity>
                   <Text style={[styles.stepValue, quantity === 0 && { color: COLORS.danger }]}>
@@ -214,7 +214,7 @@ export const OrderItemDetailModal = ({
                     <Ionicons
                       name="add"
                       size={16}
-                      color={quantity >= maxQty ? '#BEAECF' : COLORS.primaryDark}
+                      color={quantity >= maxQty ? COLORS.disabled : COLORS.primaryDark}
                     />
                   </TouchableOpacity>
                 </View>
@@ -380,9 +380,9 @@ const styles = StyleSheet.create({
   },
   inCartPill: {
     marginLeft: 'auto',
-    backgroundColor: '#ECFDF5',
+    backgroundColor: COLORS.successLight,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: COLORS.successBorder,
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 12,
@@ -390,7 +390,7 @@ const styles = StyleSheet.create({
   inCartText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#047857',
+    color: COLORS.success,
   },
   descCard: {
     backgroundColor: COLORS.primarySoft,

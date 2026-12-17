@@ -196,15 +196,11 @@ async function scanCakePhoto(file, mode, signal) {
   if (!response.ok || !Array.isArray(data?.cakes)) {
     const error = new Error(response.status < 500 && response.status !== 404 && data?.error
       ? data.error
-      : "Cake outlines are unavailable. You can still search with the original photo.");
+      : "Couldn't scan the camera view. Try again.");
     error.status = response.status;
     throw error;
   }
   return data;
-}
-
-export function segmentCakePhoto(file, signal) {
-  return scanCakePhoto(file, "segment", signal);
 }
 
 export async function scanLiveCake(file, signal, mode) {

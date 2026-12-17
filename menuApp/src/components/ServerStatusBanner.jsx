@@ -1,9 +1,10 @@
 // src/components/ServerStatusBanner.jsx
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS } from '../theme/colors';
+import { COLORS, SHADOWS, TYPE } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { PressableScale } from './PressableScale';
 
 export const ServerStatusBanner = () => {
   const {
@@ -15,70 +16,69 @@ export const ServerStatusBanner = () => {
     dismissInternalError,
   } = useApp();
 
-  // If connected and no internal error, render nothing
   if (isServerConnected !== false && !internalError) {
     return null;
   }
 
   return (
     <View style={styles.bannerWrapper}>
-      {/* 1. Server Disconnected Alert */}
       {isServerConnected === false && (
         <View style={styles.disconnectedContainer}>
           <View style={styles.contentRow}>
             <View style={styles.iconCircle}>
-              <Ionicons name="cloud-offline-outline" size={18} color="#FFFFFF" />
+              <Ionicons name="cloud-offline-outline" size={17} color={COLORS.textWhite} />
             </View>
             <View style={styles.textContainer}>
-              <Text style={styles.alertTitle}>Server Not Connected</Text>
+              <Text style={styles.alertTitle}>Studio server offline</Text>
               <Text style={styles.alertDescription} numberOfLines={2}>
-                {serverError || 'Unable to communicate with the server. Please check your connection or backend status.'}
+                {serverError || 'Unable to reach the backend service.'}
               </Text>
             </View>
 
-            <TouchableOpacity
+            <PressableScale
               style={styles.retryButton}
               onPress={checkServerConnection}
               disabled={isCheckingConnection}
-              activeOpacity={0.8}
+              haptic="light"
+              accessibilityLabel="Retry server connection"
             >
               {isCheckingConnection ? (
-                <ActivityIndicator size="small" color="#DC2626" />
+                <ActivityIndicator size="small" color={COLORS.danger} />
               ) : (
                 <View style={styles.retryInner}>
-                  <Ionicons name="refresh-outline" size={14} color="#DC2626" />
+                  <Ionicons name="refresh-outline" size={14} color={COLORS.danger} />
                   <Text style={styles.retryButtonText}>Retry</Text>
                 </View>
               )}
-            </TouchableOpacity>
+            </PressableScale>
           </View>
         </View>
       )}
 
-      {/* 2. Internal Server Error Alert */}
       {internalError && (
         <View style={styles.internalErrorContainer}>
           <View style={styles.contentRow}>
-            <View style={styles.internalIconCircle}>
-              <Ionicons name="warning-outline" size={18} color="#FFFFFF" />
+            <View style={styles.iconCircle}>
+              <Ionicons name="warning-outline" size={17} color={COLORS.textWhite} />
             </View>
             <View style={styles.textContainer}>
-              <Text style={styles.internalAlertTitle}>
-                Internal Server Error {internalError.status ? `(${internalError.status})` : ''}
+              <Text style={styles.alertTitle}>
+                Server error {internalError.status ? `(${internalError.status})` : ''}
               </Text>
               <Text style={styles.alertDescription} numberOfLines={2}>
-                {internalError.message || 'An unexpected error occurred on the server.'}
+                {internalError.message || 'An unexpected server error occurred.'}
               </Text>
             </View>
 
-            <TouchableOpacity
+            <PressableScale
               style={styles.closeButton}
               onPress={dismissInternalError}
-              activeOpacity={0.7}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              haptic="light"
+              hitSlop={12}
+              accessibilityLabel="Dismiss server error"
             >
-              <Ionicons name="close" size={18} color="#FFFFFF" />
-            </TouchableOpacity>
+              <Ionicons name="close" size={18} color={COLORS.textWhite} />
+            </PressableScale>
           </View>
         </View>
       )}
@@ -89,75 +89,59 @@ export const ServerStatusBanner = () => {
 const styles = StyleSheet.create({
   bannerWrapper: {
     width: '100%',
-    zIndex: 999,
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+    gap: 6,
   },
   disconnectedContainer: {
-    backgroundColor: '#DC2626',
-    paddingVertical: 8,
+    backgroundColor: COLORS.danger,
+    borderRadius: 16,
+    paddingVertical: 10,
     paddingHorizontal: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#B91C1C',
-    ...SHADOWS.md,
+    ...SHADOWS.sm,
   },
   internalErrorContainer: {
-    backgroundColor: '#D97706',
-    paddingVertical: 8,
+    backgroundColor: COLORS.warning,
+    borderRadius: 16,
+    paddingVertical: 10,
     paddingHorizontal: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#B45309',
-    ...SHADOWS.md,
+    ...SHADOWS.sm,
   },
   contentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   iconCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: 'rgba(0, 0, 0, 0.2)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
-  },
-  internalIconCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(0, 0, 0, 0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
   },
   textContainer: {
     flex: 1,
-    marginRight: 8,
   },
   alertTitle: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 12,
-    letterSpacing: 0.2,
-  },
-  internalAlertTitle: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 12,
-    letterSpacing: 0.2,
+    ...TYPE.footnote,
+    fontWeight: '700',
+    color: COLORS.textWhite,
   },
   alertDescription: {
+    ...TYPE.caption,
+    fontWeight: '400',
     color: 'rgba(255, 255, 255, 0.9)',
-    fontSize: 11,
-    fontWeight: '500',
     marginTop: 1,
   },
   retryButton: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    ...SHADOWS.sm,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   retryInner: {
     flexDirection: 'row',
@@ -165,13 +149,15 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   retryButtonText: {
-    color: '#DC2626',
+    ...TYPE.caption,
     fontWeight: '700',
-    fontSize: 11,
+    color: COLORS.danger,
   },
   closeButton: {
-    padding: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(0,0,0,0.15)',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

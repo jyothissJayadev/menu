@@ -1,4 +1,6 @@
 import os
+import asyncio
+from io import BytesIO
 from contextlib import asynccontextmanager
 
 import httpx
@@ -12,9 +14,23 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .common import log
 from .middleware.http import BackendHeaders, BodyLimit, http_error, server_error
 from .models.database import database, ensure_indexes, new_client, verify_single_shop
-from .routes import auth, health, menu, orders, shop, uploads
+from .models.staff import initialize_staff
+from .routes import auth, health, kitchen, menu, orders, shop, uploads, users
 from .services.security import secret
+from .services.production import import_orders
 from .services.storage import UPLOADS
+
+
+def warm_detector():
+    try:
+        from PIL import Image
+        from .services.cake_segmentation import segment_photo
+
+        frame = BytesIO()
+        Image.new("RGB", (640, 480)).save(frame, "JPEG")
+        segment_photo(frame.getvalue(), include_preview=False)
+    except Exception:
+        log.exception("Cake detector warmup failed")
 
 
 @asynccontextmanager
@@ -29,6 +45,8 @@ async def lifespan(app):
             # Startup is serialized before the service handles writes.
             verify_single_shop(app.state.db)
             ensure_indexes(app.state.db)
+            import_orders(app.state.db)
+            initialize_staff(app.state.db)
         except PyMongoError:
             log.exception("Could not initialize MongoDB")
             raise
@@ -38,7 +56,14 @@ async def lifespan(app):
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
         ) as voyage:
             app.state.voyage = voyage
-            yield
+            warmup = None
+            if os.path.isfile(os.getenv("CAKE_SEGMENTATION_WEIGHTS", "")):
+                warmup = asyncio.create_task(asyncio.to_thread(warm_detector))
+            try:
+                yield
+            finally:
+                if warmup:
+                    await warmup
     finally:
         client.close()
 
@@ -52,7 +77,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 app.add_exception_handler(StarletteHTTPException, http_error)
 app.add_exception_handler(Exception, server_error)
 
-for module in (health, auth, menu, orders, shop, uploads):
+for module in (health, auth, kitchen, menu, orders, shop, uploads, users):
     app.include_router(module.router)
 
 app.mount("/uploads", StaticFiles(directory=UPLOADS, check_dir=False), name="uploads")

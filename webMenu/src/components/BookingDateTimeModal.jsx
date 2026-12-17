@@ -35,7 +35,6 @@ function buildMonths(monthCount = 6) {
     const year = d.getFullYear();
     const month = d.getMonth();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    // Convert JS Sun=0..Sat=6 to Mon=0..Sun=6
     const leadingBlanks = (d.getDay() + 6) % 7;
 
     const cells = [];
@@ -123,19 +122,18 @@ export const BookingDateTimeModal = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-foreground/60 backdrop-blur-xs animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-foreground/55 backdrop-blur-xs animate-in fade-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="booking-datetime-modal-title"
     >
       <div
-        className="relative bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-divider-light shadow-[0_12px_32px_rgba(26,16,43,0.22)] overflow-hidden flex flex-col max-h-[86vh] animate-in slide-in-from-bottom-6 sm:zoom-in-95"
+        className="relative bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-divider shadow-[0_20px_48px_rgba(23,11,40,0.24)] overflow-hidden flex flex-col max-h-[86vh] animate-in slide-in-from-bottom-6 sm:zoom-in-95"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Modal Header */}
-        <div className="px-5 py-4 flex items-center justify-between gap-3 border-b border-divider-light shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="px-5 py-4 flex items-center justify-between gap-3 border-b border-divider shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             {modalStep === "time" && (
               <button
                 type="button"
@@ -148,9 +146,9 @@ export const BookingDateTimeModal = ({
             )}
             <h2
               id="booking-datetime-modal-title"
-              className="text-lg font-extrabold text-foreground tracking-tight"
+              className="font-display text-lg font-semibold text-foreground"
             >
-              {modalStep === "date" ? "Select Date" : "Select Time"}
+              {modalStep === "date" ? "Choose pickup date" : "Choose pickup time"}
             </h2>
           </div>
 
@@ -158,31 +156,29 @@ export const BookingDateTimeModal = ({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="w-8 h-8 rounded-full hover:bg-surface-alt text-secondary flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-full bg-surface-alt hover:bg-primary-light text-secondary hover:text-foreground flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {modalStep === "date" ? (
           <>
-            {/* Sticky Mon-Sun Header */}
-            <div className="grid grid-cols-7 px-4 py-2.5 border-b border-divider-light text-center bg-white shrink-0">
+            <div className="grid grid-cols-7 px-4 py-2.5 border-b border-divider-light text-center bg-surface-alt/40 shrink-0">
               {WEEKDAYS_MON_FIRST.map((day) => (
-                <span key={day} className="text-[11px] font-semibold text-secondary">
+                <span key={day} className="text-xs font-semibold text-secondary">
                   {day}
                 </span>
               ))}
             </div>
 
-            {/* Vertically Scrollable Months List */}
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
               {months.map((month) => (
                 <section key={month.key}>
-                  <h3 className="text-sm font-extrabold text-foreground mb-3 px-1">
+                  <h3 className="font-display text-sm font-semibold text-foreground mb-3 px-1">
                     {month.label}
                   </h3>
-                  <div className="grid grid-cols-7 gap-y-2 text-center">
+                  <div className="grid grid-cols-7 gap-y-2 text-center tabular-nums">
                     {month.cells.map((cell) => {
                       if (cell.blank) {
                         return <div key={cell.key} className="h-10" />;
@@ -208,12 +204,12 @@ export const BookingDateTimeModal = ({
                             onClick={() => handlePickDate(cell.iso)}
                             className={`w-10 h-10 rounded-full text-sm flex items-center justify-center transition-all cursor-pointer ${
                               isSelected
-                                ? "bg-primary text-white font-extrabold shadow-xs"
+                                ? "bg-primary text-white font-bold shadow-xs"
                                 : cell.isToday
-                                ? "border-2 border-primary text-primary-dark font-extrabold hover:bg-primary-light"
+                                ? "border-2 border-primary text-primary-dark font-bold hover:bg-primary-light"
                                 : cell.isWeekend
-                                ? "text-danger font-semibold hover:bg-danger-light/50"
-                                : "text-foreground font-semibold hover:bg-primary-soft"
+                                ? "text-danger font-medium hover:bg-danger-light/60"
+                                : "text-foreground font-medium hover:bg-primary-soft"
                             }`}
                           >
                             {cell.day}
@@ -228,59 +224,54 @@ export const BookingDateTimeModal = ({
           </>
         ) : (
           <>
-            {/* Alarm-Style Time Picker View */}
             <div className="p-5 space-y-4 overflow-y-auto">
-              {/* Selected Date Pill (clickable to edit date) */}
-              <div className="flex items-center justify-between bg-primary-soft border border-primary-border rounded-xl px-3.5 py-2.5">
-                <div className="flex items-center gap-2 text-xs font-bold text-foreground">
+              <div className="flex items-center justify-between bg-surface-alt border border-divider rounded-2xl px-4 py-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <Calendar className="w-4 h-4 text-primary" />
                   <span>{formatDisplayDate(draftDate)}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setModalStep("date")}
-                  className="text-xs font-extrabold text-primary-dark hover:text-primary underline cursor-pointer"
+                  className="text-xs font-semibold text-primary hover:underline cursor-pointer"
                 >
-                  Change Date
+                  Change date
                 </button>
               </div>
 
-              {/* Alarm Digital Readout */}
               <div className="text-center py-1">
-                <div className="inline-flex items-baseline gap-2">
+                <div className="inline-flex items-baseline gap-2 tabular-nums">
                   <Clock className="w-4 h-4 text-primary self-center" />
-                  <span className="text-3xl font-black tracking-tight text-primary-deep tabular-nums">
+                  <span className="font-display text-3xl font-semibold tracking-tight text-primary-deep">
                     {clockMain}
                   </span>
-                  <span className="text-sm font-extrabold text-primary bg-primary-light border border-primary-border px-2 py-0.5 rounded-lg">
+                  <span className="text-xs font-bold text-primary bg-primary-light px-2.5 py-1 rounded-full">
                     {clockPeriod}
                   </span>
                 </div>
-                <p className="text-[11px] font-medium text-secondary mt-1">
-                  Slide or tap to set pickup time
+                <p className="text-xs text-secondary mt-1">
+                  Scroll or tap to set your pickup time
                 </p>
               </div>
 
-              {/* Alarm Drum Wheel */}
               <ScrollTimePicker value={draftTime} onChange={setDraftTime} />
             </div>
 
-            {/* Confirm Time Footer */}
-            <div className="px-5 py-4 border-t border-divider-light bg-canvas/60 flex items-center gap-2.5 shrink-0">
+            <div className="px-5 py-4 border-t border-divider bg-white flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setModalStep("date")}
-                className="px-4 py-3 rounded-xl bg-white hover:bg-surface-alt border border-divider text-secondary text-xs font-bold transition-colors cursor-pointer"
+                className="px-4 py-3 rounded-full bg-surface-alt hover:bg-primary-light border border-divider text-secondary text-xs font-semibold transition-colors cursor-pointer"
               >
                 Back
               </button>
               <button
                 type="button"
                 onClick={handleConfirm}
-                className="flex-1 py-3 rounded-xl bg-primary hover:bg-primary-hover text-white text-xs font-extrabold shadow-[0_4px_12px_rgba(62,15,141,0.24)] transition-all active:scale-[0.99] flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-3 rounded-full bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-[0_4px_14px_rgba(54,13,122,0.24)] transition-all active:scale-[0.99] flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Check className="w-4 h-4" />
-                <span>Confirm Date &amp; Time</span>
+                <span>Confirm pickup slot</span>
               </button>
             </div>
           </>

@@ -1,34 +1,40 @@
 @import "tailwindcss";
 
-/* Theme tokens matched to menuApp/src/theme/colors.js */
+/* Lavino Cake Studio — Patisserie Design Tokens */
 @theme {
-  --color-primary: #3e0f8d;
-  --color-primary-dark: #28095d;
-  --color-primary-hover: #330c75;
-  --color-primary-deep: #1e0746;
-  --color-primary-light: #ece5f9;
-  --color-primary-soft: #f6f3fc;
-  --color-primary-border: #d9cbf4;
-  --color-primary-border-strong: #bea5ea;
-  --color-accent: #6d3cc4;
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
-  --color-canvas: #f8f6fc;
+  --color-primary: #360d7a;
+  --color-primary-dark: #240754;
+  --color-primary-hover: #2d0a68;
+  --color-primary-deep: #1a053f;
+  --color-primary-light: #efe9fa;
+  --color-primary-soft: #f7f4fc;
+  --color-primary-border: #dcd1f2;
+  --color-primary-border-strong: #c2aee8;
+  --color-accent: #6838bf;
+  --color-gold: #a67b38;
+  --color-gold-light: #f9f3e8;
+  --color-gold-border: #e5d2b0;
+
+  --color-canvas: #f7f5fa;
   --color-surface: #ffffff;
-  --color-surface-alt: #f2eef9;
-  --color-divider: #e2daf0;
+  --color-surface-alt: #f1edf7;
+  --color-divider: #e4ddf0;
   --color-divider-light: #efeaf7;
 
-  --color-foreground: #1a102b;
-  --color-secondary: #5d536e;
-  --color-muted: #9187a3;
-  --color-disabled: #beaecf;
+  --color-foreground: #170b28;
+  --color-secondary: #594e6b;
+  --color-muted: #8c809f;
+  --color-disabled: #c2b6d6;
 
-  --color-danger: #dc2626;
-  --color-danger-light: #fee2e2;
-  --color-success: #10b981;
-  --color-success-light: #d1fae5;
-  --color-info: #3b82f6;
-  --color-info-light: #dbeafe;
+  --color-danger: #c93434;
+  --color-danger-light: #fdecec;
+  --color-success: #11825c;
+  --color-success-light: #eaf7f1;
+  --color-info: #2e66d4;
+  --color-info-light: #ecf3fe;
 }
 
 @layer base {
@@ -36,9 +42,31 @@
   body {
     background-color: var(--color-canvas);
     color: var(--color-foreground);
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-sans {
+  font-family: var(--font-sans);
 }
 
 .scrollbar-hide {
@@ -62,7 +90,7 @@
 @keyframes slideUp {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
@@ -73,7 +101,7 @@
 @keyframes zoomIn {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.97);
   }
   to {
     opacity: 1;
@@ -104,16 +132,16 @@
 
 @keyframes lavinoPulseRing {
   0% {
-    opacity: 0.5;
+    opacity: 0.45;
     transform: scale(1);
   }
   70% {
     opacity: 0;
-    transform: scale(1.42);
+    transform: scale(1.38);
   }
   100% {
     opacity: 0;
-    transform: scale(1.42);
+    transform: scale(1.38);
   }
 }
 
@@ -136,4 +164,16 @@
 
 .lavino-dot {
   animation: lavinoDot 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-in,
+  .lavino-pulse-ring,
+  .lavino-dot {
+    animation: none !important;
+  }
+
+  * {
+    scroll-behavior: auto !important;
+  }
 }

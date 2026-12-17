@@ -1,3 +1,6 @@
+from threading import Lock
+from time import monotonic
+
 import numpy as np
 
 from ..common import log
@@ -6,6 +9,29 @@ from .embeddings import DIMENSIONS, MODEL, PREPROCESS_VERSION
 MIN_SCORE = 0.60
 MIN_GAP = 0.05
 SINGLE_CAKE_MIN_SCORE = 0.75
+
+
+# Single shop per process. Expiry also covers edits from other workers.
+_cache_lock = Lock()
+_cache = None
+
+
+def invalidate_references():
+    global _cache
+    # A fresh sentinel prevents a concurrent load from publishing stale data.
+    _cache = (object(), 0, None)
+
+
+def cached_references(collection):
+    global _cache
+    with _cache_lock:
+        cached = _cache
+        if cached and cached[0] == collection and monotonic() < cached[1]:
+            return cached[2]
+        result = load_references(collection)
+        if _cache is cached:
+            _cache = (collection, monotonic() + 30, result)
+        return result
 
 
 def load_references(collection):
