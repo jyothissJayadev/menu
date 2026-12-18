@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -9,7 +10,10 @@ import { StaffSignInScreen } from './src/screens/StaffSignInScreen';
 import { LavinoLoadingScreen } from './src/components/LavinoLoadingScreen';
 import { login, logout, restoreSession } from './src/services/api';
 
-const MIN_STARTUP_DISPLAY_MS = 700;
+// Keep the native logo visible until the session resolves or retry is available.
+SplashScreen.preventAutoHideAsync().catch(() => {
+  // The matching React screen also covers launches without a native splash.
+});
 
 function AppShell() {
   const { showToast } = useToast();
@@ -26,12 +30,8 @@ function AppShell() {
 
   useEffect(() => {
     let active = true;
-    let timer;
-    const minimumDisplay = new Promise((resolve) => {
-      timer = setTimeout(resolve, MIN_STARTUP_DISPLAY_MS);
-    });
-    Promise.all([restoreSession(onExpired), minimumDisplay]).then(
-      ([restored]) => {
+    restoreSession(onExpired).then(
+      (restored) => {
         if (active) finishRestore(restored);
       },
       (err) => {
@@ -40,9 +40,12 @@ function AppShell() {
     );
     return () => {
       active = false;
-      clearTimeout(timer);
     };
   }, [onExpired, finishRestore, showRestoreError]);
+
+  useEffect(() => {
+    if (session !== 'restoring' || restoreError) SplashScreen.hide();
+  }, [session, restoreError]);
 
   const retryRestore = () => {
     setRestoreError('');
@@ -82,7 +85,7 @@ function AppShell() {
         <LavinoLoadingScreen
           error={restoreError}
           onRetry={retryRestore}
-          subtitle={session === 'signingOut' ? 'Signing out...' : 'Cake Studio & Kitchen Atelier'}
+          subtitle={session === 'signingOut' ? 'Signing out…' : ''}
         />
       )}
     </>

@@ -185,7 +185,7 @@ async def add_image(
         fail(413, "Image must be no larger than 5 MiB.")
     cakes = database.cakes
     if source_photo_url is not None:
-        item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1, "referenceImageUrls": 1})
+        item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1, "previewImageUrls": 1, "referenceImageUrls": 1})
         if not item or source_photo_url not in reference_photo_urls(item):
             fail(422, "This photo is no longer a reference image for this cake.")
     if not prepared:
@@ -222,7 +222,7 @@ async def add_image(
         invalidate_references()
         if source_photo_url:
             # Masking and embedding can finish after an item edit removed the source.
-            item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1, "referenceImageUrls": 1})
+            item = await run_in_threadpool(database.items.find_one, query, {"image": 1, "imageUrls": 1, "previewImageUrls": 1, "referenceImageUrls": 1})
             if not item or source_photo_url not in reference_photo_urls(item):
                 await run_in_threadpool(cakes.update_one, query, {
                     "$pull": {"images": {"image_id": entry["image_id"], "source_photo_url": source_photo_url}},
@@ -292,7 +292,7 @@ async def replace_image(
         # Imported menu items can still use the previous reference as a public photo.
         menu_link = {"$regex": rf"/{re.escape(obsolete['object_key'])}(?:[?#]|$)"}
         in_menu = result.matched_count and await run_in_threadpool(
-            database.items.find_one, {"$or": [{"image": menu_link}, {"imageUrls": menu_link}, {"referenceImageUrls": menu_link}]}, {"_id": 1},
+            database.items.find_one, {"$or": [{"image": menu_link}, {"imageUrls": menu_link}, {"previewImageUrls": menu_link}, {"referenceImageUrls": menu_link}]}, {"_id": 1},
         )
         if not in_menu:
             await run_in_threadpool(delete_reference_image, obsolete["bucket"], obsolete["object_key"])

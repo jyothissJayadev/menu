@@ -1,7 +1,9 @@
 // src/screens/EditScreen.jsx
 import React, { useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -421,7 +423,11 @@ const StockManagementPanel = () => {
         animationType="slide"
         onRequestClose={() => setTakeModalTarget(null)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior="padding"
+          enabled={Platform.OS !== 'web'}
+        >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Take Stock for Preparation</Text>
@@ -431,7 +437,11 @@ const StockManagementPanel = () => {
             </View>
 
             {takeModalTarget && (
-              <>
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                bounces={false}
+              >
                 <Text style={styles.modalItemTitle}>{takeModalTarget.name}</Text>
                 <Text style={styles.modalItemSub}>
                   Available in kitchen: {takeModalTarget.quantity} {takeModalTarget.unit}
@@ -457,10 +467,10 @@ const StockManagementPanel = () => {
                 <TouchableOpacity style={styles.submitModalBtn} onPress={handleConfirmTake}>
                   <Text style={styles.submitModalBtnText}>Log Taken for Preparation</Text>
                 </TouchableOpacity>
-              </>
+              </ScrollView>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Add Stock Item Modal */}
@@ -470,7 +480,11 @@ const StockManagementPanel = () => {
         animationType="slide"
         onRequestClose={() => setAddModalOpen(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior="padding"
+          enabled={Platform.OS !== 'web'}
+        >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Add Kitchen Stock Item</Text>
@@ -479,55 +493,61 @@ const StockManagementPanel = () => {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.fieldLabel}>ITEM NAME</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. Fresh Blueberries"
-              placeholderTextColor={COLORS.textLight}
-              value={newName}
-              onChangeText={setNewName}
-            />
-
-            <Text style={styles.fieldLabel}>CATEGORY</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. Fruits & Compotes"
-              placeholderTextColor={COLORS.textLight}
-              value={newCategory}
-              onChangeText={setNewCategory}
-            />
-
-            <View style={styles.twoColRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>QUANTITY</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  keyboardType="number-pad"
-                  value={newQty}
-                  onChangeText={setNewQty}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>UNIT</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  placeholder="kg / L / pcs"
-                  placeholderTextColor={COLORS.textLight}
-                  value={newUnit}
-                  onChangeText={setNewUnit}
-                />
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.submitModalBtn, !newName.trim() && { opacity: 0.5 }]}
-              disabled={!newName.trim()}
-              onPress={handleAddStockItem}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              bounces={false}
             >
-              <Text style={styles.submitModalBtnText}>Add to Kitchen Stock</Text>
-            </TouchableOpacity>
+              <Text style={styles.fieldLabel}>ITEM NAME</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="e.g. Fresh Blueberries"
+                placeholderTextColor={COLORS.textLight}
+                value={newName}
+                onChangeText={setNewName}
+              />
+
+              <Text style={styles.fieldLabel}>CATEGORY</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="e.g. Fruits & Compotes"
+                placeholderTextColor={COLORS.textLight}
+                value={newCategory}
+                onChangeText={setNewCategory}
+              />
+
+              <View style={styles.twoColRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>QUANTITY</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    keyboardType="number-pad"
+                    value={newQty}
+                    onChangeText={setNewQty}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>UNIT</Text>
+                  <TextInput
+                    style={styles.modalInput}
+                    placeholder="kg / L / pcs"
+                    placeholderTextColor={COLORS.textLight}
+                    value={newUnit}
+                    onChangeText={setNewUnit}
+                  />
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.submitModalBtn, !newName.trim() && { opacity: 0.5 }]}
+                disabled={!newName.trim()}
+                onPress={handleAddStockItem}
+              >
+                <Text style={styles.submitModalBtnText}>Add to Kitchen Stock</Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -947,11 +967,14 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalCard: {
+    width: '100%',
     backgroundColor: COLORS.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
     paddingBottom: 28,
+    maxHeight: '88%',
+    flexShrink: 1,
   },
   modalHeader: {
     flexDirection: 'row',

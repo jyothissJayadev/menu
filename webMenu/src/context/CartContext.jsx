@@ -78,6 +78,8 @@ export const CartProvider = ({ children }) => {
         if (Array.isArray(menuData.allItems)) {
           setMenuItems(
             menuData.allItems.map((i) => {
+              const previews = Array.isArray(i.previewImageUrls) ? i.previewImageUrls : [];
+              const gallery = [...new Set([i.image, ...previews].map(menuImage).filter(Boolean))];
               const variants = Array.isArray(i.variants) ? i.variants : [];
               const hasOffer = variants.length === 0 && Boolean(i.offer) && Boolean(i.offerPrice);
               return {
@@ -87,7 +89,8 @@ export const CartProvider = ({ children }) => {
                 description: i.description,
                 price: hasOffer ? i.offerPrice : i.price,
                 originalPrice: hasOffer ? i.price : null,
-                image: menuImage(i.image),
+                image: gallery[0] || "",
+                previewImageUrls: gallery,
                 stock: i.stock,
                 isBestseller: hasOffer,
                 variants,

@@ -1,3 +1,4 @@
+import { CakePreview } from "../components/CakePreview";
 // webMenu/src/pages/MenuPage.jsx
 import React, { useState, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -43,12 +44,7 @@ const MenuItemCard = ({ item, onAdd, cart, updateQuantity, onOpenDetail }) => {
       {/* Photo Frame */}
       <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] bg-surface-alt overflow-hidden flex items-center justify-center">
         {item.image ? (
-          <img
-            src={item.image}
-            alt={item.name}
-            loading="lazy"
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-          />
+          <CakePreview item={item} />
         ) : (
           <div className="w-full h-full bg-primary-soft flex items-center justify-center">
             <CakeSlice className="w-8 h-8 sm:w-9 sm:h-9 text-primary/60" />

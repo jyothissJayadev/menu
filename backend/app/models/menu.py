@@ -78,6 +78,8 @@ def item_values(body, creating=False):
     if "imageUrls" in body:
         photos = image_urls(body["imageUrls"])
         values.update(imageUrls=photos, image=photos[0] if photos else "")
+    if "previewImageUrls" in body:
+        values["previewImageUrls"] = image_urls(body["previewImageUrls"], "previewImageUrls")
     if "referenceImageUrls" in body:
         values["referenceImageUrls"] = image_urls(body["referenceImageUrls"], "referenceImageUrls")
         if "image" in body:
@@ -87,18 +89,29 @@ def item_values(body, creating=False):
 
 def set_cover_image(values, existing_item=None):
     item = {**(existing_item or {}), **values}
-    if "referenceImageUrls" not in item:
+    # Older clients only send the cover. Preserve the remaining preview angles.
+    if "previewImageUrls" in values:
+        gallery = values["previewImageUrls"]
+        values["image"] = gallery[0] if gallery else ""
+    elif "previewImageUrls" in item and "image" in values:
+        cover = values["image"]
+        gallery = [cover, *item["previewImageUrls"][1:]] if cover else []
+        values["previewImageUrls"] = list(dict.fromkeys(gallery))
+    else:
+        gallery = item.get("previewImageUrls", [])
+    cover = values.get("image", item.get("image")) or ""
+    if "referenceImageUrls" not in item and "previewImageUrls" not in item:
         return
-    cover = item.get("image") or ""
-    if cover and cover in item["referenceImageUrls"]:
-        fail(400, "Use separate images for the menu cover and recognition references.")
+    if set([cover, *gallery]).intersection(item.get("referenceImageUrls", [])):
+        fail(400, "Use separate photos for menu previews and recognition references.")
     if "image" in values or "referenceImageUrls" in values:
         values["imageUrls"] = [cover] if cover else []
 
 
 def reference_photo_urls(item):
-    if "referenceImageUrls" in item:
-        return set(item["referenceImageUrls"]) - {item.get("image")}
+    previews = set(item.get("previewImageUrls", []))
+    if "referenceImageUrls" in item or "previewImageUrls" in item:
+        return set(item.get("referenceImageUrls", [])) - previews - {item.get("image")}
     return {url for url in [item.get("image"), *(item.get("imageUrls") or [])] if url}
 
 

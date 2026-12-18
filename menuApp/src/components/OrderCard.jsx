@@ -24,77 +24,78 @@ export const OrderCard = ({ order, onPress }) => {
   };
 
   return (
-    <PressableScale
-      onPress={onPress}
-      haptic={false}
-      scaleTo={0.985}
-      style={styles.card}
-      accessibilityLabel={`Order number ${order.orderNumber || '101'} for ${order.customerName || order.name || 'Customer'}`}
-    >
-      {/* Top Header */}
-      <View style={styles.cardHeader}>
-        <Text style={styles.orderBadgeText}>
-          #{order.orderNumber || order.orderNo?.replace('ORD-', '') || '101'}
-        </Text>
+    <View style={styles.card}>
+      <PressableScale
+        onPress={onPress}
+        haptic={false}
+        scaleTo={0.985}
+        accessibilityLabel={`Order number ${order.orderNumber || '101'} for ${order.customerName || order.name || 'Customer'}`}
+      >
+        {/* Top Header */}
+        <View style={styles.cardHeader}>
+          <Text style={styles.orderBadgeText}>
+            #{order.orderNumber || order.orderNo?.replace('ORD-', '') || '101'}
+          </Text>
 
-        <View style={styles.headerRight}>
-          <View style={styles.tablePill}>
-            <Ionicons name="calendar-outline" size={12} color={COLORS.primaryDark} />
-            <Text style={styles.tablePillText} numberOfLines={1}>
-              {order.date
-                ? `${order.date}${order.time ? ` · ${order.time}` : ''}`
-                : order.table || 'Today'}
+          <View style={styles.headerRight}>
+            <View style={styles.tablePill}>
+              <Ionicons name="calendar-outline" size={12} color={COLORS.primaryDark} />
+              <Text style={styles.tablePillText} numberOfLines={1}>
+                {order.date
+                  ? `${order.date}${order.time ? ` · ${order.time}` : ''}`
+                  : order.table || 'Today'}
+              </Text>
+            </View>
+            <StatusBadge status={order.status} size="small" />
+          </View>
+        </View>
+
+        {/* Customer Info & Elapsed Time */}
+        <View style={styles.customerRow}>
+          <Ionicons name="person-circle-outline" size={16} color={COLORS.textSecondary} />
+          <Text style={styles.customerName} numberOfLines={1}>
+            {order.customerName || order.name || 'Customer'}
+          </Text>
+          <Text style={styles.customerPhone} numberOfLines={1}>
+            {order.phone}
+          </Text>
+          <View style={{ flex: 1 }} />
+          <View style={styles.timeWrapper}>
+            <Ionicons name="time-outline" size={12} color={COLORS.textLight} />
+            <Text style={styles.timeText}>{getElapsedTime(order.startTime)}</Text>
+          </View>
+        </View>
+
+        {/* Items Preview */}
+        <View style={styles.itemsContainer}>
+          {order.items.map((item, idx) => (
+            <View key={idx} style={styles.itemRow}>
+              <Text style={styles.itemQty}>{item.qty}×</Text>
+              <View style={styles.itemNameWrap}>
+                <Text style={styles.itemName} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                {item.variant ? (
+                  <View style={styles.variantBadge}>
+                    <Text style={styles.variantBadgeText}>{item.variant}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.itemPrice}>₹{item.price * item.qty}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* Special Message/Note snippet if present */}
+        {order.notes ? (
+          <View style={styles.notesBanner}>
+            <Ionicons name="sparkles" size={13} color={COLORS.accent} />
+            <Text style={styles.notesText} numberOfLines={1}>
+              {order.notes}
             </Text>
           </View>
-          <StatusBadge status={order.status} size="small" />
-        </View>
-      </View>
-
-      {/* Customer Info & Elapsed Time */}
-      <View style={styles.customerRow}>
-        <Ionicons name="person-circle-outline" size={16} color={COLORS.textSecondary} />
-        <Text style={styles.customerName} numberOfLines={1}>
-          {order.customerName || order.name || 'Customer'}
-        </Text>
-        <Text style={styles.customerPhone} numberOfLines={1}>
-          {order.phone}
-        </Text>
-        <View style={{ flex: 1 }} />
-        <View style={styles.timeWrapper}>
-          <Ionicons name="time-outline" size={12} color={COLORS.textLight} />
-          <Text style={styles.timeText}>{getElapsedTime(order.startTime)}</Text>
-        </View>
-      </View>
-
-      {/* Items Preview */}
-      <View style={styles.itemsContainer}>
-        {order.items.map((item, idx) => (
-          <View key={idx} style={styles.itemRow}>
-            <Text style={styles.itemQty}>{item.qty}×</Text>
-            <View style={styles.itemNameWrap}>
-              <Text style={styles.itemName} numberOfLines={1}>
-                {item.name}
-              </Text>
-              {item.variant ? (
-                <View style={styles.variantBadge}>
-                  <Text style={styles.variantBadgeText}>{item.variant}</Text>
-                </View>
-              ) : null}
-            </View>
-            <Text style={styles.itemPrice}>₹{item.price * item.qty}</Text>
-          </View>
-        ))}
-      </View>
-
-      {/* Special Message/Note snippet if present */}
-      {order.notes ? (
-        <View style={styles.notesBanner}>
-          <Ionicons name="sparkles" size={13} color={COLORS.accent} />
-          <Text style={styles.notesText} numberOfLines={1}>
-            {order.notes}
-          </Text>
-        </View>
-      ) : null}
+        ) : null}
+      </PressableScale>
 
       {/* Card Footer */}
       <View style={styles.cardFooter}>
@@ -167,7 +168,7 @@ export const OrderCard = ({ order, onPress }) => {
           )}
         </View>
       </View>
-    </PressableScale>
+    </View>
   );
 };
 

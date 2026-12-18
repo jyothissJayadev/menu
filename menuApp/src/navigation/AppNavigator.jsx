@@ -16,6 +16,7 @@ import { COLORS, concentricRadius, TYPE } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { BlurTargetProvider } from '../context/BlurTargetContext';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
+import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 
 import { KitchenScreen } from '../screens/KitchenScreen';
@@ -39,12 +40,15 @@ const TAB_META = {
 const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
   const insets = useSafeAreaInsets();
   const { reducedMotion } = useAccessibilityPrefs();
+  const keyboardVisible = useKeyboardVisible();
   const [layouts, setLayouts] = useState({});
 
   const indicatorX = useSharedValue(0);
   const indicatorW = useSharedValue(0);
 
-  const activeKey = state.routes[state.index]?.key;
+  const activeRoute = state.routes[state.index];
+  const activeKey = activeRoute?.key;
+  const isKitchen = activeRoute?.name === 'Kitchen';
 
   useEffect(() => {
     const activeLayout = layouts[activeKey];
@@ -78,6 +82,8 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
     opacity: indicatorW.get() > 0 ? 1 : 0,
   }));
 
+  if (keyboardVisible) return null;
+
   const bottomOffset = Math.max(insets.bottom, 12);
 
   return (
@@ -87,8 +93,9 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
     >
       <LiquidGlassSurface
         radius={OUTER_BAR_RADIUS}
-        intensity={78}
+        intensity={isKitchen ? 92 : 78}
         tone="light"
+        tintColor={isKitchen ? 'rgba(248, 246, 252, 0.86)' : undefined}
         style={styles.barShell}
         contentStyle={styles.barInner}
       >

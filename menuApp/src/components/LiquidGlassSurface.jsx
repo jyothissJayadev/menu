@@ -21,6 +21,7 @@ export const LiquidGlassSurface = ({
   elevated = true,
   blurTarget: explicitBlurTarget,
   modalSurface = false,
+  tintColor,
 }) => {
   const { reduceTransparency } = useAccessibilityPrefs();
   const { activeTargetRef } = useBlurTarget();
@@ -69,7 +70,9 @@ export const LiquidGlassSurface = ({
   const innerRimColor = isDark
     ? COLORS.glass.innerRimDark
     : COLORS.glass.innerRimLight;
-  const tintOverlayColor = isDark
+  const tintOverlayColor = tintColor
+    ? tintColor
+    : isDark
     ? COLORS.glass.darkTintBg
     : modalSurface
     ? COLORS.glass.modalTintBg

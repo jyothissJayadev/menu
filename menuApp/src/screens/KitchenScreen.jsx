@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  SectionList,
   StyleSheet,
   Text,
   TextInput,
@@ -23,8 +26,14 @@ import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 import { PressableScale } from '../components/PressableScale';
 import { resolveMediaUrl, saveBatch } from '../services/api';
 
-const stages = ['pending', 'cooking', 'stock', 'sold', 'history'];
-const title = value => value[0].toUpperCase() + value.slice(1);
+const stages = ['pending', 'cooking', 'stock', 'history'];
+const STAGE_TITLES = {
+  pending: 'To Make',
+  cooking: 'Preparing',
+  stock: 'Ready',
+  history: 'History',
+};
+const title = value => STAGE_TITLES[value] || (value[0].toUpperCase() + value.slice(1));
 const label = b => [b.name, b.variant].filter(Boolean).join(' · ');
 const count = (b, stage) => {
   if (stage === 'history') return 1;
@@ -36,6 +45,31 @@ const count = (b, stage) => {
 const stamp = date => new Date(date).toLocaleString('en-IN', {
   day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
 });
+const historyTimestamp = b => b.history?.[b.history.length - 1]?.at || b.createdAt;
+const getDateLayerMeta = (dateValue) => {
+  const dt = new Date(dateValue);
+  if (Number.isNaN(dt.getTime())) {
+    return { key: 'unknown', title: 'Earlier', sortTs: 0 };
+  }
+  const dayStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((todayStart.getTime() - dayStart.getTime()) / 86400000);
+  const formattedDate = dt.toLocaleDateString('en-IN', {
+    day: 'numeric', month: 'short', year: 'numeric',
+  });
+  let layerTitle;
+  if (diffDays === 0) {
+    layerTitle = `Today · ${formattedDate}`;
+  } else if (diffDays === 1) {
+    layerTitle = `Yesterday · ${formattedDate}`;
+  } else {
+    const weekday = dt.toLocaleDateString('en-IN', { weekday: 'short' });
+    layerTitle = `${weekday} · ${formattedDate}`;
+  }
+  const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  return { key, title: layerTitle, sortTs: dayStart.getTime() };
+};
 const formatOrderNumber = (orderNo, order) => {
   const raw = order?.orderNumber || (orderNo ? String(orderNo).replace(/^ORD-/i, '') : '');
   return raw ? `#${raw}` : '';
@@ -176,6 +210,12 @@ function Ticket({ batch: b, stage, busy, order, imageUri, lastSync, onOpenActivi
   const orderLabel = formatOrderNumber(b.orderNo, order);
   const createdAgo = formatElapsed(b.createdAt, lastSync);
 
+  const isHistory = stage === 'history';
+  const historyAt = isHistory ? historyTimestamp(b) : null;
+  const timeText = isHistory
+    ? (historyAt ? stamp(historyAt) : '')
+    : createdAgo;
+
   return (
     <View style={s.ticket}>
       <View style={s.ticketHeader}>
@@ -183,7 +223,7 @@ function Ticket({ batch: b, stage, busy, order, imageUri, lastSync, onOpenActivi
         <View style={{ flex: 1, gap: 6 }}>
           <View style={s.row}>
             <Text style={[s.name, { flex: 1 }]}>{label(b)}</Text>
-            <Text style={s.amount}>×{stage === 'history' ? b.quantity : n}</Text>
+            <Text style={s.amount}>×{isHistory ? b.quantity : n}</Text>
           </View>
 
           <View style={s.metaRow}>
@@ -193,24 +233,22 @@ function Ticket({ batch: b, stage, busy, order, imageUri, lastSync, onOpenActivi
               </View>
             ) : null}
 
-            {createdAgo ? (
+            {timeText ? (
               <View style={s.createdWrap}>
                 <Ionicons name="time-outline" size={13} color={COLORS.textSecondary} />
-                <Text style={s.createdText}>{createdAgo}</Text>
+                <Text style={s.createdText}>{timeText}</Text>
               </View>
             ) : null}
 
-            {stage !== 'history' && (
-              <PressableScale
-                onPress={() => onOpenActivity(b, order)}
-                haptic="selection"
-                containerStyle={{ marginLeft: 'auto' }}
-                style={s.activityIconBtn}
-                accessibilityLabel="View batch activity"
-              >
-                <Ionicons name="document-text-outline" size={16} color={COLORS.primary} />
-              </PressableScale>
-            )}
+            <PressableScale
+              onPress={() => onOpenActivity(b, order)}
+              haptic="selection"
+              containerStyle={{ marginLeft: 'auto' }}
+              style={s.activityIconBtn}
+              accessibilityLabel="View batch activity"
+            >
+              <Ionicons name="document-text-outline" size={16} color={COLORS.primary} />
+            </PressableScale>
           </View>
         </View>
       </View>
@@ -230,21 +268,6 @@ function Ticket({ batch: b, stage, busy, order, imageUri, lastSync, onOpenActivi
           ))}
         </View>
       )}
-
-      {stage === 'sold' && Object.entries(b.sold).map(([id, units]) => (
-        <Text key={id} style={s.deadline}>
-          {formatOrderNumber(b.orderNumbers[id]) || b.orderNumbers[id]} · {units} {stage}
-        </Text>
-      ))}
-
-      {stage === 'history' && b.history.map((e, index) => (
-        <View key={index} style={s.event}>
-          <Text style={s.name}>
-            {[e.action, e.qty && '×' + e.qty, formatOrderNumber(e.orderNo)].filter(Boolean).join(' · ')}
-          </Text>
-          <Text style={s.meta}>{stamp(e.at)} · {e.by}</Text>
-        </View>
-      ))}
 
       {editable && (
         <Button
@@ -281,10 +304,36 @@ export const KitchenScreen = () => {
     const item = itemById.get(String(b?.itemId));
     return resolveMediaUrl(b?.image || item?.image || item?.imageUrls?.[0]);
   };
-  const rows = batches.filter(b => count(b, stage) && [
-    label(b), b.orderNo, ...Object.values(b.orderNumbers || {}),
-  ].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-  if (stage === 'pending' || stage === 'cooking') rows.reverse();
+  const rows = useMemo(() => {
+    const filtered = batches.filter(b => count(b, stage) && [
+      label(b), b.orderNo, ...Object.values(b.orderNumbers || {}),
+    ].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+    if (stage === 'pending' || stage === 'cooking') filtered.reverse();
+    return filtered;
+  }, [batches, query, stage]);
+
+  const historySections = useMemo(() => {
+    if (stage !== 'history') return [];
+    const groups = new Map();
+    const sorted = [...rows].sort((a, b) => {
+      const ta = new Date(historyTimestamp(a)).getTime() || 0;
+      const tb = new Date(historyTimestamp(b)).getTime() || 0;
+      return tb - ta;
+    });
+    for (const batch of sorted) {
+      const meta = getDateLayerMeta(historyTimestamp(batch));
+      if (!groups.has(meta.key)) {
+        groups.set(meta.key, {
+          key: meta.key,
+          title: meta.title,
+          sortTs: meta.sortTs,
+          data: [],
+        });
+      }
+      groups.get(meta.key).data.push(batch);
+    }
+    return Array.from(groups.values()).sort((a, b) => b.sortTs - a.sortTs);
+  }, [rows, stage]);
 
   const submit = async (data, id) => {
     if (saving.current) return false;
@@ -420,40 +469,82 @@ export const KitchenScreen = () => {
                 />
               </LiquidGlassSurface>
             </View>
-            <FlatList
-              key={stage}
-              data={rows}
-              keyExtractor={b => b._id + '-' + b.revision}
-              contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 120 }}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => (
-                <Ticket
-                  batch={item}
-                  stage={stage}
-                  busy={busy}
-                  order={byId.get(item.orderId)}
-                  imageUri={getBatchImageUri(item)}
-                  lastSync={lastSync}
-                  onOpenActivity={(batch, order) => setActivityModal({ batch, order })}
-                  onOpenAction={openActionModal}
-                />
-              )}
-              ListEmptyComponent={
-                <Text style={s.empty}>
-                  {loading
-                    ? 'Syncing kitchen…'
-                    : query
-                    ? 'No matching cakes'
-                    : ({
-                        pending: 'No cakes waiting to be prepared',
-                        cooking: 'No cakes in preparation',
-                        stock: 'Finished cakes will appear here.',
-                        sold: 'Delivered cakes will appear here.',
-                        history: 'No production history yet',
-                      })[stage]}
-                </Text>
-              }
-            />
+            {stage === 'history' ? (
+              <SectionList
+                sections={historySections}
+                keyExtractor={b => b._id + '-' + b.revision}
+                contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 120 }}
+                keyboardShouldPersistTaps="handled"
+                stickySectionHeadersEnabled={false}
+                renderSectionHeader={({ section }) => (
+                  <View style={s.dateLayerHeader}>
+                    <View style={s.dateLayerLeft}>
+                      <Ionicons name="calendar-outline" size={14} color={COLORS.primaryDark} />
+                      <Text style={s.dateLayerTitle}>{section.title}</Text>
+                    </View>
+                    <View style={s.dateLayerCountPill}>
+                      <Text style={s.dateLayerCountText}>
+                        {section.data.length} {section.data.length === 1 ? 'batch' : 'batches'}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+                renderItem={({ item }) => (
+                  <Ticket
+                    batch={item}
+                    stage={stage}
+                    busy={busy}
+                    order={byId.get(item.orderId)}
+                    imageUri={getBatchImageUri(item)}
+                    lastSync={lastSync}
+                    onOpenActivity={(batch, order) => setActivityModal({ batch, order })}
+                    onOpenAction={openActionModal}
+                  />
+                )}
+                ListEmptyComponent={
+                  <Text style={s.empty}>
+                    {loading
+                      ? 'Syncing kitchen…'
+                      : query
+                      ? 'No matching cakes'
+                      : 'No production history yet'}
+                  </Text>
+                }
+              />
+            ) : (
+              <FlatList
+                key={stage}
+                data={rows}
+                keyExtractor={b => b._id + '-' + b.revision}
+                contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 120 }}
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => (
+                  <Ticket
+                    batch={item}
+                    stage={stage}
+                    busy={busy}
+                    order={byId.get(item.orderId)}
+                    imageUri={getBatchImageUri(item)}
+                    lastSync={lastSync}
+                    onOpenActivity={(batch, order) => setActivityModal({ batch, order })}
+                    onOpenAction={openActionModal}
+                  />
+                )}
+                ListEmptyComponent={
+                  <Text style={s.empty}>
+                    {loading
+                      ? 'Syncing kitchen…'
+                      : query
+                      ? 'No matching cakes'
+                      : ({
+                          pending: 'No cakes waiting to be prepared',
+                          cooking: 'No cakes in preparation',
+                          stock: 'Ready cakes will appear here.',
+                        })[stage]}
+                  </Text>
+                }
+              />
+            )}
           </>
         )}
       </BlurTargetView>
@@ -544,7 +635,11 @@ export const KitchenScreen = () => {
         statusBarTranslucent
         onRequestClose={() => !busy && setActionModal(null)}
       >
-        <View style={s.modalOverlay}>
+        <KeyboardAvoidingView
+          style={s.modalOverlay}
+          behavior="padding"
+          enabled={Platform.OS !== 'web'}
+        >
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => !busy && setActionModal(null)}
@@ -659,7 +754,7 @@ export const KitchenScreen = () => {
               </>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -781,6 +876,43 @@ const s = StyleSheet.create({
   reserved: { color: COLORS.warning, backgroundColor: COLORS.warningLight },
   deadline: { ...TYPE.subhead, marginTop: 2, color: COLORS.primaryDark },
   event: { borderLeftWidth: 2, borderColor: COLORS.primaryBorderStrong, paddingLeft: 12 },
+  dateLayerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 6,
+    marginBottom: 10,
+  },
+  dateLayerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
+  },
+  dateLayerTitle: {
+    ...TYPE.subhead,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  dateLayerCountPill: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  dateLayerCountText: {
+    ...TYPE.caption,
+    color: COLORS.textSecondary,
+    ...TYPE.tabular,
+  },
   empty: { ...TYPE.body, color: COLORS.textSecondary, textAlign: 'center', padding: 32 },
   error: { ...TYPE.body, color: COLORS.danger, paddingHorizontal: 18, marginTop: 8 },
   modalOverlay: {

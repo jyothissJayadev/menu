@@ -1,3 +1,4 @@
+import { CakePreview } from "./CakePreview";
 // webMenu/src/components/ItemDetailModal.jsx
 import React, { useState, useEffect } from "react";
 import { X, Plus, Minus, ShoppingBag, Check, CakeSlice } from "lucide-react";
@@ -127,11 +128,7 @@ export const ItemDetailModal = ({ item, initialWeight, isOpen, onClose, categori
           {/* Cake photo */}
           <div className="relative w-full min-h-[200px] bg-surface-alt flex items-center justify-center overflow-hidden">
             {item.image ? (
-              <img
-                src={item.image}
-                alt={item.name}
-                className="w-full h-auto max-h-[52vh] sm:max-h-[420px] object-contain block"
-              />
+              <CakePreview item={item} detail />
             ) : (
               <div className="text-center p-10 flex flex-col items-center">
                 <div className="w-16 h-16 rounded-2xl bg-white border border-divider flex items-center justify-center mb-2.5">

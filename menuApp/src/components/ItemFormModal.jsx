@@ -10,6 +10,7 @@ import {
   ScrollView,
   Switch,
   Image,
+  KeyboardAvoidingView,
   Platform,
   Alert,
   ActivityIndicator,
@@ -21,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
 import {
   createRecognitionCake,
   prepareImageUpload,
@@ -170,6 +172,7 @@ const MAX_REFERENCE_PHOTOS = 10;
 export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   const { categories, addItem, updateItem } = useApp();
   const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardVisible();
   const firstCategoryId = categories[0]?._id || '';
 
   const [name, setName] = useState('');
@@ -179,7 +182,8 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   const [price, setPrice] = useState('');
   const [hasOffer, setHasOffer] = useState(false);
   const [offerPrice, setOfferPrice] = useState('');
-  const [coverImage, setCoverImage] = useState('');
+  const [previews, setPreviews] = useState([]);
+  const coverImage = previews[0] || '';
   const [photos, setPhotos] = useState([]);
   const [queuedPhotos, setQueuedPhotos] = useState([]);
   const [review, setReview] = useState(null);
@@ -209,7 +213,7 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       );
       const savedPhotos = Array.isArray(initialItem.imageUrls) ? initialItem.imageUrls : [];
       const cover = initialItem.image || savedPhotos[0] || '';
-      setCoverImage(cover);
+      setPreviews([...new Set([cover, ...(initialItem.previewImageUrls || [])].filter(Boolean))]);
       const references = initialItem.referenceImageUrls ?? [];
       setPhotos([...new Set(references.filter((url) => url && url !== cover))].slice(0, MAX_REFERENCE_PHOTOS));
       setVariants(
@@ -228,7 +232,7 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       setPrice('');
       setHasOffer(false);
       setOfferPrice('');
-      setCoverImage('');
+      setPreviews([]);
       setPhotos([]);
       setVariants([]);
     }
@@ -307,7 +311,7 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
     }
   };
 
-  const handlePickCover = async () => {
+  const handlePickPreview = async () => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
@@ -316,9 +320,9 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       if (result.canceled || !result.assets?.length) return;
       setIsUploading(true);
       const { url } = await uploadMenuPhoto(result.assets[0].uri, false);
-      setCoverImage(url);
+      setPreviews(current => [...new Set([...current, url])]);
     } catch (error) {
-      showAlert('Could not upload cover image', error.message || 'Try uploading the cover image again.');
+      showAlert('Could not upload preview image', error.message || 'Try uploading the cover image again.');
     } finally {
       setIsUploading(false);
     }
@@ -476,6 +480,7 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       offerPrice: finalOfferPrice,
       variants: cleanedVariants,
       image: coverImage,
+      previewImageUrls: previews,
       referenceImageUrls: finalPhotos,
     };
 
@@ -489,10 +494,13 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
         return;
       }
       savedItemId.current = saved._id;
-      if (saved.image !== coverImage || !Array.isArray(saved.referenceImageUrls)
+      const savedPreviews = saved.previewImageUrls ?? (saved.image ? [saved.image] : []);
+      if (saved.image !== coverImage || savedPreviews.length !== previews.length
+        || !previews.every((url, index) => savedPreviews[index] === url)
+        || !Array.isArray(saved.referenceImageUrls)
         || saved.referenceImageUrls.length !== finalPhotos.length
         || !finalPhotos.every((url, index) => saved.referenceImageUrls[index] === url)) {
-        showAlert('Images could not be saved', 'The server did not save the cover and reference images separately.');
+        showAlert('Images could not be saved', 'The server did not save the preview and reference images separately.');
         return;
       }
       const references = finalPhotos.filter((url) => approvedMasks.current.has(url));
@@ -544,6 +552,39 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   const savingsPct =
     savingsAmount > 0 ? Math.round((savingsAmount / numericPrice) * 100) : 0;
 
+  const renderActionButtons = (inline = false) => (
+    <View
+      style={
+        inline
+          ? styles.inlineFooter
+          : [styles.footer, { paddingBottom: Math.max(insets.bottom + 8, 16) }]
+      }
+    >
+      <TouchableOpacity style={styles.cancelBtn} onPress={handleClose}>
+        <Text style={styles.cancelBtnText}>Cancel</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.saveBtn, (isUploading || queuedPhotos.length > 0) && { opacity: 0.7 }]}
+        onPress={handleSubmit}
+        disabled={isUploading || queuedPhotos.length > 0}
+      >
+        {isUploading ? (
+          <>
+            <ActivityIndicator size="small" color={COLORS.textWhite} />
+            <Text style={styles.saveBtnText}>Saving…</Text>
+          </>
+        ) : (
+          <>
+            <Ionicons name="checkmark-circle" size={18} color={COLORS.textWhite} />
+            <Text style={styles.saveBtnText}>
+              {initialItem ? 'Update Item' : 'Add to Menu'}
+            </Text>
+          </>
+        )}
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
     <Modal
       visible={visible}
@@ -551,7 +592,11 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
       transparent
       onRequestClose={handleClose}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior="padding"
+        enabled={Platform.OS !== 'web'}
+      >
         <View style={styles.sheetContainer}>
           {review ? (
             <View style={[styles.maskReview, { paddingBottom: Math.max(insets.bottom + 8, 20) }]}>
@@ -911,28 +956,35 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
                   <Ionicons name="image-outline" size={16} color={COLORS.primary} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>Cover Image</Text>
-                  <Text style={styles.sectionSubtitle}>Shown on the customer menu</Text>
+                  <Text style={styles.sectionTitle}>Preview Images</Text>
+                  <Text style={styles.sectionSubtitle}>The first photo is the cover. Menu previews slide every 3 seconds.</Text>
                 </View>
               </View>
               <View style={styles.uploadSection}>
-                {coverImage ? (
-                  <View style={styles.previewContainer}>
-                    <Image source={{ uri: resolveMediaUrl(coverImage) }} style={styles.previewImage} resizeMode="cover" accessibilityLabel="Menu cover image" />
-                    <TouchableOpacity
-                      accessibilityRole="button"
-                      accessibilityLabel="Remove cover image"
-                      style={styles.removeImageBtn}
-                      onPress={() => setCoverImage('')}
-                      disabled={isUploading}
-                    >
-                      <Ionicons name="trash" size={14} color={COLORS.textWhite} />
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-                <TouchableOpacity style={styles.uploadBtn} accessibilityRole="button" disabled={isUploading} onPress={handlePickCover}>
-                  <Text style={styles.uploadBtnText}>{coverImage ? 'Replace Cover' : 'Upload Cover'}</Text>
-                </TouchableOpacity>
+                <View style={styles.photoGrid}>
+                  {previews.map((url, index) => (
+                    <View key={url}>
+                      <Text style={styles.photoLabel}>{index === 0 ? 'Cover' : `Preview ${index + 1}`}</Text>
+                      <View style={styles.previewContainer}>
+                        <Image source={{ uri: resolveMediaUrl(url) }} style={styles.previewImage} resizeMode="cover" accessibilityLabel={`Menu preview ${index + 1}`} />
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove preview ${index + 1}`}
+                          style={styles.removeImageBtn}
+                          onPress={() => setPreviews(current => current.filter(photo => photo !== url))}
+                          disabled={isUploading}
+                        >
+                          <Ionicons name="trash" size={14} color={COLORS.textWhite} />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+                {previews.length < 10 && (
+                  <TouchableOpacity style={styles.uploadBtn} accessibilityRole="button" disabled={isUploading} onPress={handlePickPreview}>
+                    <Text style={styles.uploadBtnText}>{coverImage ? 'Add Preview Photo' : 'Upload Cover'}</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
             <View style={styles.sectionCard}>
@@ -1019,42 +1071,15 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
                 )}
               </View>
             </View>
+            {keyboardVisible && renderActionButtons(true)}
           </ScrollView>
 
-          {/* Footer Save & Cancel Buttons */}
-          <View
-            style={[
-              styles.footer,
-              { paddingBottom: Math.max(insets.bottom + 8, 16) },
-            ]}
-          >
-            <TouchableOpacity style={styles.cancelBtn} onPress={handleClose}>
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.saveBtn, (isUploading || queuedPhotos.length > 0) && { opacity: 0.7 }]}
-              onPress={handleSubmit}
-              disabled={isUploading || queuedPhotos.length > 0}
-            >
-              {isUploading ? (
-                <>
-                  <ActivityIndicator size="small" color={COLORS.textWhite} />
-                  <Text style={styles.saveBtnText}>Saving…</Text>
-                </>
-              ) : (
-                <>
-                  <Ionicons name="checkmark-circle" size={18} color={COLORS.textWhite} />
-                  <Text style={styles.saveBtnText}>
-                    {initialItem ? 'Update Item' : 'Add to Menu'}
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
+          {/* Footer Save & Cancel Buttons (pinned only when keyboard is closed) */}
+          {!keyboardVisible && renderActionButtons(false)}
           </>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -1066,10 +1091,13 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetContainer: {
+    width: '100%',
     backgroundColor: COLORS.background,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: '92%',
+    flexShrink: 1,
+    overflow: 'hidden',
     ...SHADOWS.lg,
   },
   header: {
@@ -1105,6 +1133,7 @@ const styles = StyleSheet.create({
   },
   form: {
     paddingHorizontal: 16,
+    flexShrink: 1,
   },
   formContent: {
     paddingTop: 14,
@@ -1566,6 +1595,12 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: COLORS.borderLight,
+    gap: 12,
+  },
+  inlineFooter: {
+    flexDirection: 'row',
+    paddingTop: 6,
+    paddingBottom: 12,
     gap: 12,
   },
   cancelBtn: {

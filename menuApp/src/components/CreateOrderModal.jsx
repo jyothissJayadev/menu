@@ -9,11 +9,13 @@ import {
   TouchableOpacity,
   ScrollView,
   Image,
+  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
 import { resolveMediaUrl } from '../services/api';
 import { OrderItemDetailModal } from './OrderItemDetailModal';
 import { BookingDateTimeModal } from './BookingDateTimeModal';
@@ -242,6 +244,7 @@ export const CreateOrderModal = props => props.visible
 
 const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   const { items, stock, categories, createNewOrder, updateOrderDetails } = useApp();
+  const keyboardVisible = useKeyboardVisible();
   const isEditing = Boolean(editingOrder);
 
   const orderDate = editingOrder?.date?.trim() || '';
@@ -544,7 +547,11 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior="padding"
+        enabled={Platform.OS !== 'web'}
+      >
         <View style={styles.sheetContainer}>
           {/* Header matching webMenu AppHeader */}
           <View style={styles.header}>
@@ -620,9 +627,10 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                 style={styles.scrollBody}
                 contentContainerStyle={[
                   styles.menuScrollContent,
-                  cartCount > 0 && { paddingBottom: 100 },
+                  cartCount > 0 && !keyboardVisible && { paddingBottom: 100 },
                 ]}
                 showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
               >
                 {/* Search Bar */}
                 <View style={styles.searchBar}>
@@ -729,7 +737,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
               </ScrollView>
 
               {/* Floating Bottom View Cart Bar matching webMenu */}
-              {cartCount > 0 && (
+              {cartCount > 0 && !keyboardVisible && (
                 <View style={styles.floatingBarWrap}>
                   <TouchableOpacity
                     style={styles.floatingCartBar}
@@ -929,6 +937,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
               style={styles.scrollBody}
               contentContainerStyle={styles.checkoutScrollContent}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             >
               {/* Compact 1-Line Order Summary */}
               {cart.length > 0 ? (
@@ -1139,7 +1148,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
             </ScrollView>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
 
       {/* Item Detail Modal */}
       <OrderItemDetailModal
@@ -1171,10 +1180,13 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetContainer: {
+    width: '100%',
     backgroundColor: COLORS.background,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     height: '93%',
+    maxHeight: '93%',
+    flexShrink: 1,
     overflow: 'hidden',
     ...SHADOWS.lg,
   },
