@@ -1,0 +1,36 @@
+name: Check hosted backend
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/check-backend.yml"]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read EC2 service status
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 2m
+          script: |
+            uptime
+            free -m
+            df -h / /tmp
+            ps -eo comm,rss,%cpu --sort=-rss | head
+            sudo -n journalctl -k --since "12 hours ago" --grep 'Out of memory|Killed process' --no-pager | tail -6
+            systemctl is-active nginx
+            pm2 list
+            cd /home/ec2-user/sales_tracker/menu/backend || exit 1
+            git rev-parse HEAD
+            .venv311/bin/python -m pip check
+            curl -fsS --max-time 8 http://127.0.0.1:4000/api/health
+      - name: Check public API
+        if: always()
+        run: |
+          curl -fsS --max-time 20 https://backendlav.atomics.design/api/health
+          curl -fsS --max-time 20 -o /dev/null -w 'Menu HTTP %{http_code}\n' https://backendlav.atomics.design/api/menu
