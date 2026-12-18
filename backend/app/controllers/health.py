@@ -1,3 +1,5 @@
+import os
+
 from fastapi import Request
 from pymongo.errors import PyMongoError
 
@@ -12,4 +14,7 @@ def health(request: Request):
             "status": "error", "connected": False, "database": "disconnected",
             "message": "Database connection unavailable", "timestamp": now(),
         }, 503)
-    return response({"status": "ok", "connected": True, "database": "connected", "timestamp": now()})
+    result = {"status": "ok", "connected": True, "database": "connected", "timestamp": now()}
+    if revision := os.getenv("MENU_REVISION"):
+        result["revision"] = revision
+    return response(result)

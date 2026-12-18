@@ -32,13 +32,30 @@ jobs:
             cd /home/ec2-user/sales_tracker/menu
             git pull --ff-only origin main
             cd backend
-            python3 -m venv .venv
-            .venv/bin/python -m pip install -r requirements.txt
-            .venv/bin/python -c 'from app.main import app'
-            health_url=$(.venv/bin/python -c 'import os; import app.config; from app.services.security import secret; secret(); print("http://127.0.0.1:" + os.getenv("PORT", "4000") + "/api/health")')
+            export MENU_REVISION=$(git rev-parse HEAD)
+            if ! command -v python3.11 >/dev/null; then
+              sudo -n dnf install -y python3.11 python3.11-pip
+            fi
+            python3.11 -m venv .venv311
+            .venv311/bin/python -m pip install --upgrade pip
+            .venv311/bin/python -m pip install -r requirements.txt
+            .venv311/bin/python -c 'from app.main import app'
+            health_url=$(.venv311/bin/python -c 'import os; import app.config; from app.services.security import secret; secret(); print("http://127.0.0.1:" + os.getenv("PORT", "4000") + "/api/health")')
+            legacy_running=false
             if pm2 pid sales-tracker-api | grep -Eq '^[1-9][0-9]*$'; then
+              legacy_running=true
               pm2 stop sales-tracker-api
             fi
-            pm2 startOrRestart ecosystem.config.json --update-env
-            curl --fail --silent --show-error --max-time 5 --retry 8 --retry-all-errors --retry-delay 2 "$health_url"
+            verify_release() {
+              curl --fail --silent --show-error --max-time 5 --retry 8 --retry-all-errors --retry-delay 2 "$1" |
+                .venv311/bin/python -c 'import json, os, sys; data=json.load(sys.stdin); sys.exit(data.get("revision") != os.environ["MENU_REVISION"] or data.get("connected") is not True)'
+            }
+            if ! pm2 startOrRestart ecosystem.config.json --update-env || ! verify_release "$health_url"; then
+              if [ "$legacy_running" = true ]; then
+                pm2 stop menu-fastapi || true
+                pm2 restart sales-tracker-api
+              fi
+              exit 1
+            fi
             pm2 save
+            verify_release https://backendlav.atomics.design/api/health

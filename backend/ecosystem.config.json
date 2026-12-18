@@ -2,7 +2,7 @@
   "apps": [
     {
       "name": "menu-fastapi",
-      "script": ".venv/bin/python",
+      "script": ".venv311/bin/python",
       "args": "-m app.main",
       "interpreter": "none"
     }

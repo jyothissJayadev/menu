@@ -48,7 +48,6 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
 
   const activeRoute = state.routes[state.index];
   const activeKey = activeRoute?.key;
-  const isKitchen = activeRoute?.name === 'Kitchen';
 
   useEffect(() => {
     const activeLayout = layouts[activeKey];
@@ -93,9 +92,8 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
     >
       <LiquidGlassSurface
         radius={OUTER_BAR_RADIUS}
-        intensity={isKitchen ? 92 : 78}
+        intensity={78}
         tone="light"
-        tintColor={isKitchen ? 'rgba(248, 246, 252, 0.86)' : undefined}
         style={styles.barShell}
         contentStyle={styles.barInner}
       >
