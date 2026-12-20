@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
   workflow_dispatch:
 
 jobs:
@@ -32,6 +33,8 @@ jobs:
             cd /home/ec2-user/sales_tracker/menu
             git pull --ff-only origin main
             cd backend
+            # Both Lavino nginx virtual hosts proxy the API to port 4001.
+            export PORT=4001
             export MENU_REVISION=$(git rev-parse HEAD)
             if ! command -v python3.11 >/dev/null; then
               sudo -n dnf install -y python3.11 python3.11-pip
