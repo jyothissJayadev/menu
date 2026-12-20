@@ -28,7 +28,10 @@ jobs:
             cd /home/ec2-user/sales_tracker/menu/backend || exit 1
             git rev-parse HEAD
             .venv311/bin/python -m pip check
-            curl -fsS --max-time 8 http://127.0.0.1:4000/api/health
+            sudo -n nginx -T 2>/dev/null | grep -E 'server_name .*atomics|proxy_pass http://(127.0.0.1|localhost):[0-9]+' | cut -d';' -f1
+            ss -ltnp | grep python
+            port=$(pm2 env "$(pm2 id menu-fastapi | tr -cd '0-9')" | awk '/^PORT: [0-9]+$/ {print $2}')
+            curl -fsS --max-time 8 "http://127.0.0.1:${port:-4000}/api/health"
       - name: Check public API
         if: always()
         run: |
