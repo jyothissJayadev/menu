@@ -98,7 +98,7 @@ export function StaffSignInScreen({ onSignIn }) {
 
       <KeyboardAvoidingView
         style={styles.keyboardWrap}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <Animated.View style={[styles.sheet, sheetAnimatedStyle]}>
           <ScrollView

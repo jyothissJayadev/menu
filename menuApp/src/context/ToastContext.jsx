@@ -21,27 +21,35 @@ const ToastContext = createContext({
 const TOAST_META = {
   success: {
     icon: 'checkmark-circle',
-    iconColor: COLORS.success,
-    badgeBg: COLORS.successLight,
-    accentBorder: COLORS.successBorder,
+    bg: '#0F6F4E',
+    border: '#19946A',
+    badgeBg: 'rgba(255, 255, 255, 0.18)',
+    iconColor: COLORS.textWhite,
+    textColor: COLORS.textWhite,
   },
   info: {
     icon: 'information-circle',
-    iconColor: COLORS.primary,
-    badgeBg: COLORS.primaryLight,
-    accentBorder: COLORS.primaryBorder,
+    bg: COLORS.primaryDark,
+    border: COLORS.accent,
+    badgeBg: 'rgba(255, 255, 255, 0.16)',
+    iconColor: COLORS.textWhite,
+    textColor: COLORS.textWhite,
   },
   warning: {
     icon: 'alert-circle',
-    iconColor: COLORS.warning,
-    badgeBg: COLORS.warningLight,
-    accentBorder: '#F5DFAA',
+    bg: COLORS.warning,
+    border: '#D97706',
+    badgeBg: 'rgba(255, 255, 255, 0.18)',
+    iconColor: COLORS.textWhite,
+    textColor: COLORS.textWhite,
   },
   error: {
     icon: 'close-circle',
-    iconColor: COLORS.danger,
-    badgeBg: COLORS.dangerLight,
-    accentBorder: COLORS.dangerBorder,
+    bg: COLORS.danger,
+    border: '#E04848',
+    badgeBg: 'rgba(255, 255, 255, 0.18)',
+    iconColor: COLORS.textWhite,
+    textColor: COLORS.textWhite,
   },
 };
 
@@ -135,14 +143,23 @@ export const ToastProvider = ({ children }) => {
                 onPress={hideToast}
                 accessibilityRole="alert"
                 accessibilityLiveRegion="polite"
-                style={[styles.toastCard, { borderColor: meta.accentBorder }]}
+                style={[
+                  styles.toastCard,
+                  { backgroundColor: meta.bg, borderColor: meta.border },
+                ]}
               >
                 <View style={[styles.iconBadge, { backgroundColor: meta.badgeBg }]}>
                   <Ionicons name={meta.icon} size={18} color={meta.iconColor} />
                 </View>
-                <Text style={styles.toastText} numberOfLines={2}>
+                <Text
+                  style={[styles.toastText, { color: meta.textColor }]}
+                  numberOfLines={2}
+                >
                   {toast.message}
                 </Text>
+                <View style={styles.dismissHint}>
+                  <Ionicons name="close" size={15} color="rgba(255, 255, 255, 0.78)" />
+                </View>
               </Pressable>
             </Animated.View>
           </View>
@@ -177,8 +194,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: COLORS.surface,
-    borderRadius: 20,
+    backgroundColor: COLORS.primaryDark,
+    borderRadius: 18,
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 11,
@@ -186,16 +203,23 @@ const styles = StyleSheet.create({
     ...SHADOWS.lg,
   },
   iconBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   toastText: {
     flex: 1,
     ...TYPE.subhead,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
+    fontWeight: '700',
+    color: COLORS.textWhite,
+  },
+  dismissHint: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

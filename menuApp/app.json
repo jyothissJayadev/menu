@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lavino",
     "slug": "menuApp",
-    "version": "1.0.1",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -20,7 +20,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "design.atomics.lavino.staff",
-      "versionCode": 4
+      "versionCode": 6,
+      "softwareKeyboardLayoutMode": "pan"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -35,7 +36,8 @@
           "backgroundColor": "#340177",
           "imageWidth": 120
         }
-      ]
+      ],
+      "expo-image"
     ],
     "extra": {
       "eas": {

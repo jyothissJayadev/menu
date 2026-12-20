@@ -43,17 +43,8 @@ const showAlert = (title, message) => {
  */
 const PricingModeSlider = ({ mode, onChange }) => {
   const [trackWidth, setTrackWidth] = useState(0);
-  const slideAnim = useRef(new Animated.Value(0)).current;
-  const thumbWidthRef = useRef(0);
-  const modeRef = useRef(mode);
-  const startOffsetRef = useRef(0);
-  const onChangeRef = useRef(onChange);
-
-  modeRef.current = mode;
-  onChangeRef.current = onChange;
-
+  const [slideAnim] = useState(() => new Animated.Value(0));
   const thumbWidth = Math.max(0, (trackWidth - 8) / 2);
-  thumbWidthRef.current = thumbWidth;
 
   useEffect(() => {
     if (thumbWidth <= 0) return;
@@ -65,27 +56,25 @@ const PricingModeSlider = ({ mode, onChange }) => {
     }).start();
   }, [mode, thumbWidth, slideAnim]);
 
-  const panResponder = useRef(
-    PanResponder.create({
+  const panResponder = React.useMemo(() => {
+    const startOffset = mode === 'variants' ? thumbWidth : 0;
+    return PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, gs) =>
         Math.abs(gs.dx) > 6 && Math.abs(gs.dx) > Math.abs(gs.dy),
-      onPanResponderGrant: () => {
-        startOffsetRef.current = modeRef.current === 'variants' ? thumbWidthRef.current : 0;
-      },
       onPanResponderMove: (_, gs) => {
-        const maxOffset = thumbWidthRef.current;
+        const maxOffset = thumbWidth;
         if (maxOffset <= 0) return;
-        const clamped = Math.max(0, Math.min(maxOffset, startOffsetRef.current + gs.dx));
+        const clamped = Math.max(0, Math.min(maxOffset, startOffset + gs.dx));
         slideAnim.setValue(clamped);
       },
       onPanResponderRelease: (_, gs) => {
-        const maxOffset = thumbWidthRef.current;
+        const maxOffset = thumbWidth;
         if (maxOffset <= 0) return;
-        const finalOffset = Math.max(0, Math.min(maxOffset, startOffsetRef.current + gs.dx));
+        const finalOffset = Math.max(0, Math.min(maxOffset, startOffset + gs.dx));
         const nextMode = finalOffset >= maxOffset / 2 ? 'variants' : 'single';
-        if (nextMode !== modeRef.current) {
-          onChangeRef.current(nextMode);
+        if (nextMode !== mode) {
+          onChange(nextMode);
         } else {
           Animated.spring(slideAnim, {
             toValue: nextMode === 'variants' ? maxOffset : 0,
@@ -96,14 +85,14 @@ const PricingModeSlider = ({ mode, onChange }) => {
         }
       },
       onPanResponderTerminate: () => {
-        const maxOffset = thumbWidthRef.current;
+        const maxOffset = thumbWidth;
         Animated.spring(slideAnim, {
-          toValue: modeRef.current === 'variants' ? maxOffset : 0,
+          toValue: mode === 'variants' ? maxOffset : 0,
           useNativeDriver: true,
         }).start();
       },
-    })
-  ).current;
+    });
+  }, [mode, onChange, slideAnim, thumbWidth]);
 
   return (
     <View
@@ -169,27 +158,36 @@ const PricingModeSlider = ({ mode, onChange }) => {
 
 const MAX_REFERENCE_PHOTOS = 10;
 
-export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
+export const ItemFormModal = (props) => props.visible
+  ? <ItemFormModalContent key={props.initialItem?._id} {...props} />
+  : null;
+
+const ItemFormModalContent = ({ visible, onClose, initialItem = null }) => {
   const { categories, addItem, updateItem } = useApp();
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   const firstCategoryId = categories[0]?._id || '';
 
-  const [name, setName] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [description, setDescription] = useState('');
-  const [pricingMode, setPricingMode] = useState('single'); // 'single' | 'variants'
-  const [price, setPrice] = useState('');
-  const [hasOffer, setHasOffer] = useState(false);
-  const [offerPrice, setOfferPrice] = useState('');
-  const [previews, setPreviews] = useState([]);
+  const hasVariants = Boolean(initialItem?.variants?.length);
+  const cover = initialItem?.image || initialItem?.imageUrls?.[0] || '';
+  const [name, setName] = useState(initialItem?.name || '');
+  const [categoryId, setCategoryId] = useState(initialItem?.categoryId || firstCategoryId);
+  const [description, setDescription] = useState(initialItem?.description || '');
+  const [pricingMode, setPricingMode] = useState(hasVariants ? 'variants' : 'single'); // 'single' | 'variants'
+  const [price, setPrice] = useState(String(initialItem?.price ?? ''));
+  const [hasOffer, setHasOffer] = useState(!hasVariants && Boolean(initialItem?.offer));
+  const [offerPrice, setOfferPrice] = useState(!hasVariants && initialItem?.offerPrice ? String(initialItem.offerPrice) : '');
+  const [previews, setPreviews] = useState(() => [...new Set([cover, ...(initialItem?.previewImageUrls || [])].filter(Boolean))]);
   const coverImage = previews[0] || '';
-  const [photos, setPhotos] = useState([]);
+  const [photos, setPhotos] = useState(() =>
+    [...new Set((initialItem?.referenceImageUrls ?? []).filter(url => url && url !== cover))]
+      .slice(0, MAX_REFERENCE_PHOTOS));
   const [queuedPhotos, setQueuedPhotos] = useState([]);
   const [review, setReview] = useState(null);
   const approvedMasks = useRef(new Map());
   const savedItemId = useRef(null);
-  const [variants, setVariants] = useState([]);
+  const [variants, setVariants] = useState(() =>
+    (initialItem?.variants || []).map(v => ({ weight: v.weight || '', price: String(v.price ?? '') })));
   const [isUploading, setIsUploading] = useState(false);
 
   // Dropdown & New Category State
@@ -197,50 +195,6 @@ export const ItemFormModal = ({ visible, onClose, initialItem = null }) => {
   const [isAddingNewCat, setIsAddingNewCat] = useState(false);
   const [newCatNameInput, setNewCatNameInput] = useState('');
   const [assignedNewCategoryName, setAssignedNewCategoryName] = useState(null);
-
-  useEffect(() => {
-    if (initialItem) {
-      const hasExistingVariants =
-        Array.isArray(initialItem.variants) && initialItem.variants.length > 0;
-      setName(initialItem.name || '');
-      setCategoryId(initialItem.categoryId || firstCategoryId);
-      setDescription(initialItem.description || '');
-      setPricingMode(hasExistingVariants ? 'variants' : 'single');
-      setPrice(initialItem.price !== undefined ? String(initialItem.price) : '');
-      setHasOffer(!hasExistingVariants && Boolean(initialItem.offer));
-      setOfferPrice(
-        !hasExistingVariants && initialItem.offerPrice ? String(initialItem.offerPrice) : ''
-      );
-      const savedPhotos = Array.isArray(initialItem.imageUrls) ? initialItem.imageUrls : [];
-      const cover = initialItem.image || savedPhotos[0] || '';
-      setPreviews([...new Set([cover, ...(initialItem.previewImageUrls || [])].filter(Boolean))]);
-      const references = initialItem.referenceImageUrls ?? [];
-      setPhotos([...new Set(references.filter((url) => url && url !== cover))].slice(0, MAX_REFERENCE_PHOTOS));
-      setVariants(
-        hasExistingVariants
-          ? initialItem.variants.map((v) => ({
-              weight: v.weight || '',
-              price: v.price !== undefined ? String(v.price) : '',
-            }))
-          : []
-      );
-    } else {
-      setName('');
-      setCategoryId(firstCategoryId);
-      setDescription('');
-      setPricingMode('single');
-      setPrice('');
-      setHasOffer(false);
-      setOfferPrice('');
-      setPreviews([]);
-      setPhotos([]);
-      setVariants([]);
-    }
-    setIsDropdownOpen(false);
-    setIsAddingNewCat(false);
-    setNewCatNameInput('');
-    setAssignedNewCategoryName(null);
-  }, [initialItem, visible, firstCategoryId]);
 
   const handleAddPreset = (weight) => {
     if (variants.some((v) => v.weight.toLowerCase() === weight.toLowerCase())) return;

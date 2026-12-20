@@ -596,7 +596,10 @@ export function createStaffUser(user) {
 }
 
 export const getBoard = (revision) => apiRequest(`/kitchen?since=${revision}`);
-export const saveBatch = (data, id) => apiRequest(id ? `/kitchen/${id}` : '/kitchen', {
-  method: id ? 'PATCH' : 'POST',
-  body: JSON.stringify(data),
-});
+export function saveBatch(data, id) {
+  const suffix = ['remove', 'revert'].includes(data.action) ? '/corrections' : '';
+  return apiRequest(id ? `/kitchen/${id}${suffix}` : '/kitchen', {
+    method: id ? 'PATCH' : 'POST',
+    body: JSON.stringify(data),
+  });
+}

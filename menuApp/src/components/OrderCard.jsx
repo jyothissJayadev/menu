@@ -1,3 +1,5 @@
+import { immediateToday, pickupAt, remaining } from '../productionBoard';
+import { KitchenLink } from './KitchenLink';
 // src/components/OrderCard.jsx
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -6,22 +8,17 @@ import { COLORS, FONTS, SHADOWS, TYPE } from '../theme/colors';
 import { StatusBadge } from './StatusBadge';
 import { useApp } from '../context/AppContext';
 import { PressableScale } from './PressableScale';
+import { SlideToConfirm } from './SlideToConfirm';
 
 /**
  * High-contrast solid elevated OrderCard (no BlurView inside scrolling rows
  * so 60/120fps scrolling remains locked).
  */
 export const OrderCard = ({ order, onPress }) => {
-  const { updateOrderStatus, cancelOrder, lastSync } = useApp();
+  const { updateOrderStatus, lastSync } = useApp();
 
-  const getElapsedTime = (isoString) => {
-    const diffMs = lastSync - new Date(isoString).getTime();
-    const diffMins = Math.max(0, Math.floor(diffMs / 60000));
-    if (diffMins < 1) return 'Just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const hours = Math.floor(diffMins / 60);
-    return `${hours}h ago`;
-  };
+  const pickup = pickupAt(order);
+  const minutes = immediateToday(order, lastSync) ? 0 : (pickup - lastSync) / 60000;
 
   return (
     <View style={styles.card}>
@@ -41,9 +38,7 @@ export const OrderCard = ({ order, onPress }) => {
             <View style={styles.tablePill}>
               <Ionicons name="calendar-outline" size={12} color={COLORS.primaryDark} />
               <Text style={styles.tablePillText} numberOfLines={1}>
-                {order.date
-                  ? `${order.date}${order.time ? ` · ${order.time}` : ''}`
-                  : order.table || 'Today'}
+                {order.time && order.time !== 'ASAP' ? order.time : order.pickupType === 'direct' ? 'Takeaway' : 'ASAP'}
               </Text>
             </View>
             <StatusBadge status={order.status} size="small" />
@@ -62,7 +57,9 @@ export const OrderCard = ({ order, onPress }) => {
           <View style={{ flex: 1 }} />
           <View style={styles.timeWrapper}>
             <Ionicons name="time-outline" size={12} color={COLORS.textLight} />
-            <Text style={styles.timeText}>{getElapsedTime(order.startTime)}</Text>
+            <Text style={[styles.timeText, { color: minutes < 0 ? COLORS.danger : minutes < 60 ? COLORS.warning : COLORS.success }]}>
+              {immediateToday(order, lastSync) ? 'Due now' : remaining(pickup, lastSync)}
+            </Text>
           </View>
         </View>
 
@@ -89,9 +86,9 @@ export const OrderCard = ({ order, onPress }) => {
         {/* Special Message/Note snippet if present */}
         {order.notes ? (
           <View style={styles.notesBanner}>
-            <Ionicons name="sparkles" size={13} color={COLORS.accent} />
             <Text style={styles.notesText} numberOfLines={1}>
-              {order.notes}
+              <Text style={styles.notesLabel}>Text: </Text>
+              <Text style={styles.notesValue}>{order.notes}</Text>
             </Text>
           </View>
         ) : null}
@@ -99,71 +96,38 @@ export const OrderCard = ({ order, onPress }) => {
 
       {/* Card Footer */}
       <View style={styles.cardFooter}>
-        <View>
+        <View style={styles.totalBlock}>
           <Text style={styles.totalLabel}>Total</Text>
           <Text style={styles.totalValue}>₹{order.total}</Text>
         </View>
 
-        <View style={styles.buttonsGroup}>
-          {order.status === 'pending' && (
-            <>
-              <PressableScale
-                style={styles.btnReject}
-                haptic="light"
-                onPress={() => cancelOrder(order._id)}
-                accessibilityLabel="Reject order"
-              >
-                <Ionicons name="close" size={15} color={COLORS.danger} />
-                <Text style={styles.btnRejectText}>Reject</Text>
-              </PressableScale>
-
-              <PressableScale
-                style={styles.btnCooking}
-                haptic="light"
-                onPress={() => updateOrderStatus(order._id, 'cooking')}
-                accessibilityLabel="Start cooking order"
-              >
-                <Ionicons name="flame" size={15} color={COLORS.textWhite} />
-                <Text style={styles.btnActionText}>Start cooking</Text>
-              </PressableScale>
-            </>
-          )}
-
-          {order.status === 'cooking' && (
-            <PressableScale
-              style={styles.btnReady}
-              haptic="light"
-              onPress={() => updateOrderStatus(order._id, order.pendingQty ? 'cooking' : 'ready')}
-              accessibilityLabel={order.pendingQty ? 'Start remaining' : 'Mark order ready'}
-            >
-              <Ionicons name="checkmark-done" size={16} color={COLORS.textWhite} />
-              <Text style={styles.btnActionText}>{order.pendingQty ? 'Start remaining' : 'Mark ready'}</Text>
-            </PressableScale>
+        <View style={styles.actionArea}>
+          {['pending', 'cooking'].includes(order.status) && (
+            <KitchenLink order={order} />
           )}
 
           {order.status === 'ready' && (
-            <PressableScale
-              style={styles.btnDeliver}
-              haptic="light"
-              onPress={() => updateOrderStatus(order._id, 'delivered')}
-              accessibilityLabel="Mark order delivered"
-            >
-              <Ionicons name="bag-check" size={16} color={COLORS.textWhite} />
-              <Text style={styles.btnActionText}>Delivered</Text>
-            </PressableScale>
+            <SlideToConfirm
+              compact
+              label="Slide to Deliver"
+              color={COLORS.accent}
+              icon="bag-check"
+              onConfirm={() => updateOrderStatus(order._id, 'delivered')}
+              accessibilityLabel="Slide right to mark order delivered"
+            />
           )}
 
           {order.status === 'delivered' && (
             <View style={styles.fulfilledBadge}>
-              <Ionicons name="checkmark-circle" size={14} color={COLORS.success} />
-              <Text style={styles.fulfilledText}>Fulfilled</Text>
+              <Ionicons name="checkmark-circle" size={14} color={COLORS.status.delivered.text} />
+              <Text style={styles.fulfilledText}>{COLORS.status.delivered.label}</Text>
             </View>
           )}
 
           {order.status === 'cancelled' && (
             <View style={styles.cancelledBadge}>
               <Ionicons name="close-circle" size={14} color={COLORS.danger} />
-              <Text style={styles.cancelledText}>Cancelled</Text>
+              <Text style={styles.cancelledText}>{COLORS.status.cancelled.label}</Text>
             </View>
           )}
         </View>
@@ -221,6 +185,7 @@ const styles = StyleSheet.create({
     ...TYPE.tabular,
   },
   customerRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 10,
@@ -301,22 +266,22 @@ const styles = StyleSheet.create({
     ...TYPE.tabular,
   },
   notesBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: COLORS.primarySoft,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
     marginTop: 10,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 4,
   },
   notesText: {
     ...TYPE.caption,
-    fontWeight: '500',
+  },
+  notesLabel: {
+    ...TYPE.caption,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  notesValue: {
+    ...TYPE.caption,
+    fontWeight: '600',
     color: COLORS.primaryDark,
-    flex: 1,
+    textDecorationLine: 'underline',
   },
   cardFooter: {
     flexDirection: 'row',
@@ -326,7 +291,15 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.border,
-    gap: 10,
+    gap: 12,
+  },
+  totalBlock: {
+    flexShrink: 0,
+  },
+  actionArea: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-end',
   },
   totalLabel: {
     ...TYPE.caption,
@@ -339,59 +312,6 @@ const styles = StyleSheet.create({
     color: COLORS.primaryDark,
     ...TYPE.tabular,
   },
-  buttonsGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  btnReject: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 22,
-    backgroundColor: COLORS.dangerLight,
-    borderWidth: 1,
-    borderColor: COLORS.dangerBorder,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  btnRejectText: {
-    ...TYPE.footnote,
-    fontWeight: '700',
-    color: COLORS.danger,
-  },
-  btnCooking: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    backgroundColor: COLORS.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  btnReady: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    backgroundColor: COLORS.success,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  btnDeliver: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    backgroundColor: COLORS.primaryDark,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  btnActionText: {
-    ...TYPE.footnote,
-    fontWeight: '700',
-    color: COLORS.textWhite,
-  },
   fulfilledBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -399,11 +319,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 14,
-    backgroundColor: COLORS.successLight,
+    backgroundColor: COLORS.status.delivered.bg,
+    borderWidth: 1,
+    borderColor: COLORS.status.delivered.border,
   },
   fulfilledText: {
     ...TYPE.caption,
-    color: COLORS.success,
+    color: COLORS.status.delivered.text,
   },
   cancelledBadge: {
     flexDirection: 'row',

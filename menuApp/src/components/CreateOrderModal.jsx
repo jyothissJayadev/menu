@@ -1,3 +1,4 @@
+import { pickupDay } from '../productionBoard';
 // src/components/CreateOrderModal.jsx
 import React, { useState, useMemo } from 'react';
 import {
@@ -33,13 +34,6 @@ const extract10Digits = (val) => {
 
 const isValidIndianMobile = (p) => /^[6-9]\d{9}$/.test(p);
 
-const formatISO = (d) => {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
-
 const formatDisplayDate = (dateStr) => {
   if (!dateStr) return '';
   try {
@@ -53,41 +47,13 @@ const formatDisplayDate = (dateStr) => {
   }
 };
 
-const MONTHS_SHORT = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-
-const parseOrderDateToISO = (dateLabel) => {
-  if (!dateLabel) return '';
-  const lower = String(dateLabel).trim().toLowerCase();
-  const now = new Date();
-  if (lower === 'today') return formatISO(now);
-  if (lower === 'tomorrow') {
-    const t = new Date(now);
-    t.setDate(t.getDate() + 1);
-    return formatISO(t);
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(lower)) return lower;
-  const match = lower.match(/(\d{1,2})[\s-]+([a-z]{3})/);
-  if (match) {
-    const day = Number(match[1]);
-    const monthIdx = MONTHS_SHORT.indexOf(match[2]);
-    if (monthIdx !== -1 && day >= 1 && day <= 31) {
-      const candidate = new Date(now.getFullYear(), monthIdx, day);
-      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      if (candidate < todayStart) {
-        candidate.setFullYear(now.getFullYear() + 1);
-      }
-      return formatISO(candidate);
-    }
-  }
-  return '';
-};
-
 const MenuItemCard = ({
   item,
   categoryName,
   cart,
   onAdd,
   onUpdateQuantity,
+  takeaway,
   onOpenDetail,
 }) => {
   const { stock } = useApp();
@@ -105,7 +71,7 @@ const MenuItemCard = ({
   const originalPrice = hasSingleOffer ? Number(item.price) : null;
 
   const imageUri = resolveMediaUrl(item.image);
-  const maxQty = cartItem ? Math.max(5, cartItem.quantity) : 5;
+  const maxQty = takeaway ? Math.min(5, stock(item._id, currentVariant?.weight || '')) : cartItem ? Math.max(5, cartItem.quantity) : 5;
 
   return (
     <TouchableOpacity
@@ -150,7 +116,7 @@ const MenuItemCard = ({
           </Text>
 
           <Text style={{ color: COLORS.primary, fontWeight: '600' }}>
-            {stock(item._id, currentVariant?.weight || '')} available for Direct Take
+            {stock(item._id, currentVariant?.weight || '')} available for Takeaway
           </Text>
           {item.description ? (
             <Text style={styles.menuCardDesc} numberOfLines={2}>
@@ -242,8 +208,49 @@ export const CreateOrderModal = props => props.visible
   ? <OrderForm key={props.editingOrder?._id || 'new'} {...props} />
   : null;
 
+function CustomCakeForm({ onAdd }) {
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const [kg, setKg] = useState('');
+  const [error, setError] = useState('');
+  const add = () => {
+    if (!name.trim()) return setError('Enter a cake name.');
+    if (!/^\d*(?:\.\d{1,2})?$/.test(price) || !(Number(price) > 0 && Number(price) < 1e9)) {
+      return setError('Enter a positive price with up to two decimal places.');
+    }
+    if (!/^\d*(?:\.\d{1,3})?$/.test(kg) || !(Number(kg) > 0 && Number(kg) < 1e9)) {
+      return setError('Enter a positive weight in kg with up to three decimal places.');
+    }
+    onAdd({ name: name.trim(), price: Number(price), kg: Number(kg) });
+  };
+  return (
+    <ScrollView style={styles.scrollBody} contentContainerStyle={styles.menuScrollContent}
+      keyboardShouldPersistTaps="handled">
+      <Text style={styles.emptySubtitle}>For scheduled pickup only. The kitchen will bake this cake for the order.</Text>
+      {[
+        ['Cake name', name, setName, 'Chocolate rose'],
+        ['Price per cake (₹)', price, setPrice, '1200'],
+        ['Weight (kg)', kg, setKg, '1.5'],
+      ].map(([label, value, change, hint], index) => (
+        <View key={label} style={{ marginTop: 18, gap: 6 }}>
+          <Text style={[styles.sectionName, { flex: 0 }]}>{label}</Text>
+          <TextInput accessibilityLabel={label} value={value} placeholder={hint}
+            placeholderTextColor={COLORS.textLight} maxLength={index ? 14 : 100}
+            keyboardType={index ? 'decimal-pad' : 'default'}
+            onChangeText={text => { change(index ? text.replace(',', '.') : text); setError(''); }}
+            style={[styles.searchBar, { color: COLORS.textPrimary, minHeight: 48 }]} />
+        </View>
+      ))}
+      {!!error && <Text accessibilityRole="alert" style={{ color: COLORS.danger }}>{error}</Text>}
+      <TouchableOpacity onPress={add} style={[styles.primaryPillBtn, { marginTop: 16 }]}>
+        <Text style={styles.primaryPillBtnText}>Add custom cake to cart</Text>
+      </TouchableOpacity>
+    </ScrollView>
+  );
+}
+
 const OrderForm = ({ visible, onClose, editingOrder = null }) => {
-  const { items, stock, categories, createNewOrder, updateOrderDetails } = useApp();
+  const { items, stock, batches, categories, createNewOrder, updateOrderDetails } = useApp();
   const keyboardVisible = useKeyboardVisible();
   const isEditing = Boolean(editingOrder);
 
@@ -252,7 +259,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   const immediate = (!orderDate || orderDate.toLowerCase() === 'today') &&
     (!orderTime || orderTime.toLowerCase().startsWith('asap'));
   const scheduled = isEditing && !immediate;
-  const initialDate = scheduled ? parseOrderDateToISO(orderDate) : '';
+  const initialDate = scheduled ? pickupDay(editingOrder) : '';
   const [step, setStep] = useState(isEditing ? 'checkout' : 'menu'); // 'menu' | 'cart' | 'checkout'
   const [selectedCat, setSelectedCat] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -266,6 +273,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
         return {
           id,
           originalItemId: String(line.itemId),
+          custom: line.custom,
           name: line.name || catalogItem?.name || 'Cake',
           variant: variantWeight,
           price: Number(line.price || 0),
@@ -276,7 +284,13 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   });
   const [name, setName] = useState(editingOrder?.customerName || editingOrder?.name || '');
   const [phone, setPhone] = useState(extract10Digits(editingOrder?.phone || ''));
-  const [useStock, setUseStock] = useState(!isEditing);
+  const [choices, setChoices] = useState({});
+  const [warning, setWarning] = useState('');
+  React.useEffect(() => {
+    if (!warning) return;
+    const timer = setTimeout(() => setWarning(''), 4000);
+    return () => clearTimeout(timer);
+  }, [warning]);
   const [explicitDirect, setExplicitDirect] = useState(false);
   const [pickupMode, setPickupMode] = useState(scheduled ? 'schedule' : isEditing ? 'now' : ''); // '' | 'now' | 'schedule'
   const [selectedDate, setSelectedDate] = useState(initialDate);
@@ -294,7 +308,37 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
     return [...categories].sort((a, b) => (a.position || 0) - (b.position || 0));
   }, [categories]);
 
+  const takeaway = pickupMode === 'now' && !isEditing;
+  const bakingCount = line => batches.reduce((sum, b) =>
+    !b.orderId && b.itemId === line.originalItemId && (b.variant || '') === (line.variant || '')
+      ? sum + b.pending + b.cooking : sum, 0);
+  const canReuse = line => stock(line.originalItemId, line.variant || '') + bakingCount(line) > 0;
+  const checked = line => canReuse(line) && (choices[line.id] ?? (!isEditing && !notes.trim()));
+  const canTakeAway = () => {
+    const unavailable = cart.filter(line => {
+      if (line.custom) return true;
+      const variant = line.variant || '';
+      const ownStock = isEditing ? batches.reduce((count, batch) => {
+        if (batch.itemId !== line.originalItemId || (batch.variant || '') !== variant) return count;
+        return count + (batch.reserved?.[editingOrder._id] || 0) + (batch.sold?.[editingOrder._id] || 0);
+      }, 0) : 0;
+      return line.quantity > stock(line.originalItemId, variant) + ownStock;
+    });
+    if (unavailable.length) {
+      const names = unavailable.map(line => [line.name, line.variant].filter(Boolean).join(' '));
+      setWarning('Not enough live stock for takeaway — ' + names.join(', '));
+      return false;
+    }
+    setWarning('');
+    return true;
+  };
+
   const categorySections = useMemo(() => {
+    const menu = takeaway ? items.flatMap(item => {
+      if (!item.variants?.length) return stock(item._id, '') ? [item] : [];
+      const variants = item.variants.filter(v => stock(item._id, v.weight) > 0);
+      return variants.length ? [{ ...item, variants }] : [];
+    }) : items;
     const activeCats =
       selectedCat === 'all'
         ? sortedCategories
@@ -302,7 +346,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
     return activeCats
       .map((cat, idx) => {
-        const catItems = items.filter((item) => {
+        const catItems = menu.filter((item) => {
           if (String(item.categoryId) !== String(cat._id)) return false;
           if (searchTerm.trim()) {
             const q = searchTerm.toLowerCase();
@@ -316,10 +360,10 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
         return { category: cat, categoryIndex: idx, items: catItems };
       })
       .filter((sec) => sec.items.length > 0);
-  }, [sortedCategories, items, selectedCat, searchTerm]);
+  }, [sortedCategories, items, selectedCat, searchTerm, stock, takeaway]);
 
   const cartTotal = useMemo(
-    () => cart.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    () => cart.reduce((sum, item) => sum + Math.round(item.price * 100) * item.quantity, 0) / 100,
     [cart]
   );
   const cartCount = useMemo(
@@ -401,7 +445,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
           if (item.id === cartItemId) {
             const nextQty = item.quantity + delta;
             if (nextQty <= 0) return null;
-            const maxAllowed = Math.max(5, item.quantity);
+            const maxAllowed = takeaway ? Math.min(5, stock(item.originalItemId, item.variant || '')) : Math.max(5, item.quantity);
             return { ...item, quantity: Math.min(maxAllowed, nextQty) };
           }
           return item;
@@ -421,6 +465,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   const handleModeSelect = (mode) => {
     if (validationError) setValidationError(null);
     if (mode === 'now') {
+      if (!canTakeAway()) return;
       setExplicitDirect(true);
       setPickupMode('now');
       setSelectedDate('');
@@ -439,6 +484,9 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
     setValidationError(null);
     setDateTimeModalOpen(false);
   };
+
+  const directSale = pickupMode === 'now' &&
+    (!isEditing || explicitDirect || editingOrder.pickupType === 'direct' || editingOrder.time !== 'ASAP');
 
   const handleSubmitOrder = async () => {
     if (cart.length === 0) {
@@ -462,11 +510,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       return;
     }
 
-    if (!isEditing && pickupMode === 'now' && cart.some(line =>
-      stock(line.originalItemId, line.variant || '') < line.quantity)) {
-      setValidationError('Not enough prepared cakes. Choose Scheduled Pickup or adjust the cart.');
-      return;
-    }
+    if (pickupMode === 'now' && !canTakeAway()) return;
     setIsSubmitting(true);
     setValidationError(null);
     setErrorMessage(null);
@@ -476,7 +520,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
         pickupMode === 'now'
           ? 'Today'
           : selectedDate
-          ? formatDisplayDate(selectedDate)
+          ? selectedDate
           : preservedDateLabel || 'Today';
       const resolvedTime = pickupMode === 'now' ? 'ASAP' : selectedTime;
 
@@ -484,18 +528,19 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
         name: name.trim(),
         phone: `+91 ${phone.trim()}`,
         requestId,
-        pickupType: pickupMode === 'schedule' ? 'scheduled' :
-          (!explicitDirect && isEditing && editingOrder.pickupType !== 'direct' && editingOrder.time === 'ASAP' ? 'pickup' : 'direct'),
-        useStock,
+        pickupType: pickupMode === 'schedule' ? 'scheduled' : directSale ? 'direct' : 'pickup',
+        ...(isEditing && { useStock: cart.some(checked) }),
         date: resolvedDate,
         time: resolvedTime,
         table: editingOrder?.table || 'Takeaway',
         notes: notes.trim(),
         items: cart.map((i) => ({
           itemId: i.originalItemId,
+          ...(i.custom && { custom: true, kg: i.kg }),
           name: i.name,
           variant: i.variant || '',
           qty: i.quantity,
+          useExisting: pickupMode === 'now' || checked(i),
           price: i.price,
         })),
       };
@@ -517,7 +562,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   const pickupActive = pickupMode === 'now' || hasScheduledSlot;
   const pickupDisplay =
     pickupMode === 'now'
-      ? 'Today • ASAP'
+      ? 'Takeaway'
       : hasScheduledSlot
       ? `${selectedDate ? formatDisplayDate(selectedDate) : preservedDateLabel} • ${selectedTime}`
       : '';
@@ -527,6 +572,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       ? isEditing
         ? 'Edit Order Menu'
         : 'Lavino Cake Studio'
+      : step === 'custom' ? 'Custom cake'
       : step === 'cart'
       ? 'Your Cake Cart'
       : isEditing
@@ -542,17 +588,18 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
   const handleBack = () => {
     if (step === 'checkout') setStep('cart');
-    else if (step === 'cart') setStep('menu');
+    else if (step === 'cart' || step === 'custom') setStep('menu');
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={step === 'custom' ? handleBack : onClose}>
       <KeyboardAvoidingView
         style={styles.overlay}
         behavior="padding"
         enabled={Platform.OS !== 'web'}
       >
         <View style={styles.sheetContainer}>
+          {!!warning && <Text accessibilityRole="alert" style={{ backgroundColor: '#b42318', color: 'white', padding: 14, borderRadius: 12 }}>{warning}</Text>}
           {/* Header matching webMenu AppHeader */}
           <View style={styles.header}>
             <View style={styles.headerLeft}>
@@ -620,6 +667,14 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
             </View>
           )}
 
+          {step === 'custom' && (
+            <CustomCakeForm onAdd={cake => {
+              const id = 'custom-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+              setCart(prev => [...prev, { ...cake, id, custom: true, quantity: 1, variant: cake.kg + ' kg' }]);
+              setStep('cart');
+            }} />
+          )}
+
           {/* STEP 1: MENU BROWSING */}
           {step === 'menu' && (
             <View style={styles.stepWrapper}>
@@ -627,7 +682,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                 style={styles.scrollBody}
                 contentContainerStyle={[
                   styles.menuScrollContent,
-                  cartCount > 0 && !keyboardVisible && { paddingBottom: 100 },
+                  cartCount > 0 && { paddingBottom: 100 },
                 ]}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -690,7 +745,12 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                     <View style={styles.emptyIconBox}>
                       <Ionicons name="gift-outline" size={32} color={COLORS.primary} />
                     </View>
-                    <Text style={styles.emptyTitle}>No Bakes Found</Text>
+                    <Text style={styles.emptyTitle}>{takeaway ? 'No live cakes found' : 'No Bakes Found'}</Text>
+                    {takeaway && (
+                      <TouchableOpacity onPress={() => handleModeSelect('schedule')}>
+                        <Text style={styles.editItemsLink}>Switch to Scheduled Pickup</Text>
+                      </TouchableOpacity>
+                    )}
                     <Text style={styles.emptySubtitle}>
                       {searchTerm
                         ? `No items matched "${searchTerm}". Try another search keyword.`
@@ -719,7 +779,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
                         <View style={styles.sectionItemsCol}>
                           {sec.items.map((item) => (
-                            <MenuItemCard
+                            <MenuItemCard takeaway={takeaway}
                               key={item._id}
                               item={item}
                               categoryName={sec.category.name}
@@ -733,6 +793,14 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                       </View>
                     ))}
                   </View>
+                )}
+                {pickupMode !== 'now' && (
+                  <TouchableOpacity accessibilityRole="button" onPress={() => setStep('custom')}
+                    style={[styles.searchBar, { marginTop: 16, paddingVertical: 16 }]}>
+                    <Ionicons name="add-circle-outline" size={24} color={COLORS.primary} />
+                    <Text style={[styles.editItemsLink, { flex: 1 }]}>Custom cake</Text>
+                    <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
+                  </TouchableOpacity>
                 )}
               </ScrollView>
 
@@ -822,7 +890,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                       <View style={styles.cartList}>
                         {cart.map((item, idx) => {
                           const imageUri = resolveMediaUrl(item.image);
-                          const maxAllowed = Math.max(5, item.quantity);
+                          const maxAllowed = takeaway ? Math.min(5, stock(item.originalItemId, item.variant || '')) : Math.max(5, item.quantity);
                           return (
                             <View
                               key={item.id}
@@ -857,7 +925,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                                   ) : null}
                                 </View>
                                 <Text style={styles.cartItemPrice}>
-                                  ₹{item.price} each  •  ₹{item.price * item.quantity}
+                                  ₹{item.price} each  •  ₹{Math.round(item.price * 100) * item.quantity / 100}
                                 </Text>
                               </View>
 
@@ -1051,7 +1119,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                           pickupMode === 'now' && styles.modePillTextActive,
                         ]}
                       >
-                        Direct Take
+                        Takeaway
                       </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -1071,18 +1139,31 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                 </View>
 
                 <View style={{ gap: 6, paddingVertical: 10, paddingHorizontal: 14 }}>
-                  {cart.map(line => (
-                    <Text key={line.id} style={{ color: COLORS.textSecondary }}>
-                      {line.name} {line.variant} · {stock(line.originalItemId, line.variant || '')} available
-                    </Text>
-                  ))}
-                  {pickupMode === 'schedule' && (
-                    <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{ checked: useStock }}
-                      onPress={() => setUseStock(!useStock)} style={[styles.stackedRow, { paddingHorizontal: 0 }]}>
-                      <Ionicons name={useStock ? 'checkbox' : 'square-outline'} size={22} color={COLORS.primary} />
-                      <Text style={{ flex: 1, color: COLORS.textPrimary }}>Reserve available cakes and bake the rest</Text>
-                    </TouchableOpacity>
-                  )}
+                  {cart.map(line => {
+                    if (line.custom) return (
+                      <Text key={line.id} style={{ color: COLORS.textSecondary }}>
+                        {line.name} · {line.variant} · Custom kitchen request
+                      </Text>
+                    );
+                    const live = stock(line.originalItemId, line.variant || '');
+                    const baking = isEditing ? 0 : bakingCount(line);
+                    const disabled = !live && !baking;
+                    const selected = !disabled && checked(line);
+                    const fresh = selected ? Math.max(0, line.quantity - live - baking) : line.quantity;
+                    return pickupMode === 'schedule' ? (
+                      <TouchableOpacity key={line.id} accessibilityRole="checkbox" disabled={disabled}
+                        accessibilityState={{ checked: selected, disabled }} aria-checked={selected}
+                        onPress={() => setChoices(prev => ({ ...prev, [line.id]: !selected }))}
+                        style={[styles.stackedRow, { paddingHorizontal: 0 }]}>
+                        <Ionicons name={selected ? 'checkbox' : 'square-outline'} size={22}
+                          color={disabled ? COLORS.textSecondary : COLORS.primary} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: COLORS.textPrimary }}>Use existing {line.name} {line.variant}</Text>
+                          <Text style={{ color: COLORS.textSecondary }}>{live} live{!isEditing && (' · ' + baking + ' baking' + (fresh ? ' · Bake ' + fresh + ' new' : ''))}</Text>
+                        </View>
+                      </TouchableOpacity>
+                    ) : <Text key={line.id} style={{ color: COLORS.textSecondary }}>{line.name} {line.variant} · {live} live</Text>;
+                  })}
                 </View>
 
                 {/* Row 4: Writing on Cake */}
@@ -1095,7 +1176,10 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                       placeholder="e.g. Happy Birthday..."
                       placeholderTextColor={COLORS.textLight}
                       value={notes}
-                      onChangeText={setNotes}
+                      onChangeText={value => {
+
+                        setNotes(value);
+                      }}
                     />
                   </View>
                 </View>
@@ -1139,6 +1223,8 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                       ? isEditing
                         ? 'Saving Changes...'
                         : 'Placing Order...'
+                      : directSale
+                      ? `Confirm takeaway • ₹${cartTotal}`
                       : isEditing
                       ? `Save Order Changes • ₹${cartTotal}`
                       : `Place Order • ₹${cartTotal}`}
@@ -1151,7 +1237,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       </KeyboardAvoidingView>
 
       {/* Item Detail Modal */}
-      <OrderItemDetailModal
+      <OrderItemDetailModal stockLimit={takeaway ? stock : null}
         item={selectedDetailItem}
         visible={Boolean(selectedDetailItem)}
         onClose={() => setSelectedDetailItem(null)}

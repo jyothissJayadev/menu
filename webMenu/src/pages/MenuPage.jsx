@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { liveCakes } from "../liveStock";
 import { useCart } from "../context/useCart";
-import { useServerStatus } from "../context/ServerStatusContext";
+import { useServerStatus } from "../context/useServerStatus";
 import { AppHeader } from "../components/AppHeader";
 import { ItemDetailModal } from "../components/ItemDetailModal";
 import { CakeSearchModal } from "../components/CakeSearchModal";

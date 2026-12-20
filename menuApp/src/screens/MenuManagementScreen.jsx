@@ -474,7 +474,7 @@ export const MenuManagementScreen = ({ embedded = false }) => {
               <View>
                 <Text style={styles.reorderSheetTitle}>Reorder Categories</Text>
                 <Text style={styles.reorderSheetSubtitle}>
-                  Changes order in "All" sections, category bar & web menu
+                  Changes the order in All, the category bar and the web menu
                 </Text>
               </View>
               <TouchableOpacity

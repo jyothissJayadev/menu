@@ -9,6 +9,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -45,6 +46,25 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
 
   const indicatorX = useSharedValue(0);
   const indicatorW = useSharedValue(0);
+  const dockVisible = useSharedValue(keyboardVisible ? 0 : 1);
+
+  useEffect(() => {
+    dockVisible.set(
+      reducedMotion
+        ? keyboardVisible
+          ? 0
+          : 1
+        : withTiming(keyboardVisible ? 0 : 1, {
+            duration: keyboardVisible ? 110 : 180,
+            reduceMotion: ReduceMotion.System,
+          })
+    );
+  }, [keyboardVisible, reducedMotion, dockVisible]);
+
+  const dockAnimStyle = useAnimatedStyle(() => ({
+    opacity: dockVisible.get(),
+    transform: [{ translateY: (1 - dockVisible.get()) * 24 }],
+  }));
 
   const activeRoute = state.routes[state.index];
   const activeKey = activeRoute?.key;
@@ -81,14 +101,12 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
     opacity: indicatorW.get() > 0 ? 1 : 0,
   }));
 
-  if (keyboardVisible) return null;
-
   const bottomOffset = Math.max(insets.bottom, 12);
 
   return (
-    <View
-      pointerEvents="box-none"
-      style={[styles.floatingDockWrap, { bottom: bottomOffset }]}
+    <Animated.View
+      pointerEvents={keyboardVisible ? 'none' : 'box-none'}
+      style={[styles.floatingDockWrap, { bottom: bottomOffset }, dockAnimStyle]}
     >
       <LiquidGlassSurface
         radius={OUTER_BAR_RADIUS}
@@ -180,7 +198,7 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
           })}
         </View>
       </LiquidGlassSurface>
-    </View>
+    </Animated.View>
   );
 };
 
@@ -192,7 +210,7 @@ export const AppNavigator = () => {
       <NavigationContainer>
         <Tab.Navigator
           tabBar={(props) => (
-            <FloatingLiquidTabBar {...props} pendingCount={stats.pendingCount} />
+            <FloatingLiquidTabBar {...props} pendingCount={stats.unfulfilledCakesCount} />
           )}
           screenOptions={{
             headerShown: false,

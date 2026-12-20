@@ -1,5 +1,5 @@
 // webMenu/src/api.js
-export const API_BASE_URL = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
+export const API_BASE_URL = (import.meta.env?.VITE_API_URL || "/api").replace(/\/+$/, "");
 
 // Callbacks registered by ServerStatusContext to be notified on network/server errors
 let apiCallbacks = {
@@ -20,10 +20,14 @@ export function registerApiStatusCallbacks(callbacks) {
 
 async function fetchWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController();
+  const cancel = () => controller.abort(options.signal.reason);
+  if (options.signal?.aborted) cancel();
+  else options.signal?.addEventListener("abort", cancel, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: options.signal || controller.signal });
+    return await fetch(url, { ...options, signal: controller.signal });
   } finally {
+    options.signal?.removeEventListener("abort", cancel);
     clearTimeout(timer);
   }
 }
@@ -58,7 +62,7 @@ export async function checkServerHealth(timeoutMs = 5000) {
     try {
       const errJson = await res.json();
       errorMessage = errJson.error || errJson.message || errorMessage;
-    } catch (_) {}
+    } catch { /* Keep the HTTP status message for non-JSON responses. */ }
 
     return {
       ok: false,
@@ -101,7 +105,7 @@ export async function apiFetch(endpoint, options = {}, timeoutMs = 8000) {
       try {
         const errorData = await res.json();
         serverErrorMessage = errorData.error || errorData.message || serverErrorMessage;
-      } catch (_) {}
+      } catch { /* Keep the HTTP status message for non-JSON responses. */ }
 
       // Notify the application layer of the internal error
       if (apiCallbacks.onInternalError) {
@@ -123,7 +127,7 @@ export async function apiFetch(endpoint, options = {}, timeoutMs = 8000) {
       try {
         const errorData = await res.json();
         clientErrorMessage = errorData.error || errorData.message || clientErrorMessage;
-      } catch (_) {}
+      } catch { /* Keep the HTTP status message for non-JSON responses. */ }
 
       const clientErr = new Error(clientErrorMessage);
       clientErr.status = res.status;

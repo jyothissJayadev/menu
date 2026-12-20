@@ -28,7 +28,11 @@ import { PressableScale } from './PressableScale';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
-export const MenuItemDetailModal = ({
+export const MenuItemDetailModal = (props) => props.visible && props.item
+  ? <MenuItemDetailModalContent key={props.item._id} {...props} />
+  : null;
+
+const MenuItemDetailModalContent = ({
   item,
   visible,
   onClose,
@@ -42,21 +46,14 @@ export const MenuItemDetailModal = ({
   const isWide = width >= 640;
 
   const hasVariants = Boolean(item && Array.isArray(item.variants) && item.variants.length > 0);
-  const [selectedWeight, setSelectedWeight] = useState(null);
+  const [selectedWeight, setSelectedWeight] = useState(() => {
+    if (!hasVariants) return null;
+    const live = item.variants.find(v => stock(item._id, v.weight) > 0);
+    return (live ?? item.variants[0]).weight;
+  });
   const [imageFailed, setImageFailed] = useState(false);
 
   const progress = useSharedValue(0);
-
-  useEffect(() => {
-    if (!visible || !item) return;
-    setImageFailed(false);
-    if (Array.isArray(item.variants) && item.variants.length > 0) {
-      const liveVariant = item.variants.find((v) => stock(item._id, v.weight) > 0);
-      setSelectedWeight((liveVariant || item.variants[0]).weight);
-    } else {
-      setSelectedWeight(null);
-    }
-  }, [visible, item?._id]);
 
   useEffect(() => {
     if (!visible) {

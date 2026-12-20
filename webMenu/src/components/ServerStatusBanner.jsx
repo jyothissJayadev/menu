@@ -1,7 +1,7 @@
 // webMenu/src/components/ServerStatusBanner.jsx
 import React from "react";
 import { WifiOff, RefreshCw, X, ServerCrash } from "lucide-react";
-import { useServerStatus } from "../context/ServerStatusContext";
+import { useServerStatus } from "../context/useServerStatus";
 
 export const ServerStatusBanner = ({ onRetrySuccess }) => {
   const {

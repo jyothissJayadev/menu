@@ -270,7 +270,7 @@ export const OrderTrackingPage = () => {
             <div className="flex items-center justify-between text-secondary">
               <span>Pickup slot</span>
               <span className="font-semibold text-primary-dark bg-primary-soft border border-primary-border px-2.5 py-0.5 rounded-full">
-                {order.date || "Today"} at {order.time || "ASAP"}
+                {order.time && order.time !== "ASAP" ? (order.date || "Today") + " at " + order.time : "Takeaway"}
               </span>
             </div>
           )}

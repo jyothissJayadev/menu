@@ -548,5 +548,5 @@ const styles = StyleSheet.create({
   track: { height: 8, borderRadius: 4, backgroundColor: COLORS.primaryLight, overflow: 'hidden' },
   progress: { height: 8, borderRadius: 4, backgroundColor: COLORS.primary },
   error: { color: COLORS.danger, backgroundColor: COLORS.dangerLight, borderRadius: 12, padding: 12 },
-  notice: { color: COLORS.status.completed.text, backgroundColor: COLORS.successLight, borderRadius: 12, padding: 12 },
+  notice: { color: COLORS.success, backgroundColor: COLORS.successLight, borderRadius: 12, padding: 12 },
 });

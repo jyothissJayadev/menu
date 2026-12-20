@@ -33,7 +33,12 @@ def menu_response(database, *, include_all, include_references=False):
         add_legacy_reference_urls(database, items)
     def available():
         stock = defaultdict(int)
-        for b in database.kitchen.find({"available": {"$gt": 0}}, {"itemId": 1, "variant": 1, "available": 1}):
+        for b in database.kitchen.find({"$or": [
+            {"available": {"$gt": 0}}, {"orderId": None, "pending": {"$gt": 0}},
+            {"orderId": None, "cooking": {"$gt": 0}},
+        ]}, {"itemId": 1, "variant": 1, "available": 1, "pending": 1, "cooking": 1, "orderId": 1}):
+            if not b.get("orderId"):
+                stock[b["itemId"], b["variant"], "baking"] += b["pending"] + b["cooking"]
             stock[b["itemId"], b["variant"]] += b["available"]
         return stock, []
 
@@ -43,8 +48,10 @@ def menu_response(database, *, include_all, include_references=False):
         name = item.get("name") or ""
         if name.lower().endswith(" cake"):
             item["name"] = name[:-5].rstrip() or name
+        item["bakingStock"] = stock[item["_id"], "", "baking"]
         item["stock"] = stock[item["_id"], ""]
         for variant in item.get("variants") or []:
+            variant["bakingStock"] = stock[item["_id"], variant["weight"], "baking"]
             variant["stock"] = stock[item["_id"], variant["weight"]]
             item["stock"] += variant["stock"]
         if is_device_image(item.get("image")):

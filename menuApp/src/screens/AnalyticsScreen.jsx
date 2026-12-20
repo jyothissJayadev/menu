@@ -1,23 +1,32 @@
 // src/screens/AnalyticsScreen.jsx
 import React, { useMemo, useState } from 'react';
 import {
-  Modal,
-  View,
-  Text,
-  StyleSheet,
   ScrollView,
+  StyleSheet,
+  Text,
   TouchableOpacity,
-  SafeAreaView,
-  Platform,
+  View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurTargetView } from 'expo-blur';
-import { COLORS, FONTS, SHADOWS } from '../theme/colors';
+import { COLORS, FONTS, SHADOWS, TYPE } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { useScreenBlurTarget } from '../context/BlurTargetContext';
-import { Header } from '../components/Header';
+import { ServerStatusBanner } from '../components/ServerStatusBanner';
+import { StatusBadge } from '../components/StatusBadge';
+import { LiquidFilterSheet } from '../components/LiquidFilterSheet';
+import { OrderDetailModal } from '../components/OrderDetailModal';
+import { PressableScale } from '../components/PressableScale';
 
-const COMPLETED_STATUSES = ['ready', 'completed', 'served', 'delivered'];
+const COLLECTED_STATUSES = ['delivered', 'completed', 'served'];
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAYS_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata',
@@ -29,1074 +38,1471 @@ const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
 const IST_HOUR_FMT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kolkata',
   hour: '2-digit',
-  hourCycle: 'h23',
+  hour12: false,
 });
 
-const WEEKDAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
+function toISTDateISO(ts) {
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return IST_DATE_FMT.format(new Date());
+  return IST_DATE_FMT.format(dt);
+}
 
-function toISO(year, monthIndex, day) {
-  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+function toISTHour(ts) {
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return 12;
+  const h = Number(IST_HOUR_FMT.format(dt));
+  return Number.isFinite(h) ? h % 24 : 12;
+}
+
+function parseISODate(iso) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  return { year: y, month: m, day: d };
+}
+
+function formatISO(y, m, d) {
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
 function shiftISO(iso, deltaDays) {
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + deltaDays);
-  return toISO(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const { year, month, day } = parseISODate(iso);
+  const dt = new Date(Date.UTC(year, month - 1, day + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getWeekdayIndexMon0(iso) {
+  const { year, month, day } = parseISODate(iso);
+  const dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return (dayOfWeek + 6) % 7; // Mon=0 .. Sun=6
 }
 
 function getWeekBounds(anchorISO) {
-  const [y, m, d] = anchorISO.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  const monOffset = (dt.getDay() + 6) % 7;
-  const days = [];
-  for (let i = 0; i < 7; i++) {
-    const dayDt = new Date(y, m - 1, d - monOffset + i);
-    days.push(toISO(dayDt.getFullYear(), dayDt.getMonth(), dayDt.getDate()));
+  const monOffset = -getWeekdayIndexMon0(anchorISO);
+  const startISO = shiftISO(anchorISO, monOffset);
+  const endISO = shiftISO(startISO, 6);
+  const s = parseISODate(startISO);
+  const e = parseISODate(endISO);
+  const label =
+    s.month === e.month
+      ? `${s.day} – ${e.day} ${MONTH_SHORT[s.month - 1]} ${e.year}`
+      : `${s.day} ${MONTH_SHORT[s.month - 1]} – ${e.day} ${MONTH_SHORT[e.month - 1]}`;
+  return { startISO, endISO, label };
+}
+
+function getMonthBounds(year, monthIndex) {
+  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  const startISO = formatISO(year, monthIndex + 1, 1);
+  const endISO = formatISO(year, monthIndex + 1, daysInMonth);
+  return {
+    startISO,
+    endISO,
+    daysInMonth,
+    label: `${MONTH_NAMES[monthIndex]} ${year}`,
+  };
+}
+
+function formatDisplayDate(iso, todayISO) {
+  const { year, month, day } = parseISODate(iso);
+  if (iso === todayISO) return `Today · ${day} ${MONTH_SHORT[month - 1]}`;
+  if (iso === shiftISO(todayISO, -1)) return `Yesterday · ${day} ${MONTH_SHORT[month - 1]}`;
+  return `${day} ${MONTH_SHORT[month - 1]} ${year}`;
+}
+
+function getOrderTimestamp(order) {
+  if (COLLECTED_STATUSES.includes(order.status)) {
+    const deliveredEntry = [...(order.history || [])]
+      .reverse()
+      .find((entry) => COLLECTED_STATUSES.includes(String(entry?.status || '').toLowerCase()));
+    if (deliveredEntry?.at) return deliveredEntry.at;
   }
-  return { startISO: days[0], endISO: days[6], days };
+  return order.deliveredAt || order.createdAt || order.startTime;
 }
 
-function formatShortDate(iso) {
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  return dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+function formatRupeesParts(amount) {
+  const num = Number(amount) || 0;
+  const rounded = Math.round(num * 100) / 100;
+  const whole = Math.trunc(rounded);
+  const frac = Math.round((rounded - whole) * 100);
+  return {
+    whole: whole.toLocaleString('en-IN'),
+    decimal: frac > 0 ? `.${String(frac).padStart(2, '0')}` : '',
+  };
 }
 
-function formatFullDate(iso) {
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  return dt.toLocaleDateString('en-IN', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
+/**
+ * Smooth glowing white curve chart drawn in pure React Native Views
+ * (works across Expo Go, native Android/iOS, and Web without native SVG deps).
+ */
+function FinanceCurveChart({ values, xLabels }) {
+  const [width, setWidth] = useState(0);
+  const height = 112;
+  const topPad = 14;
+  const bottomPad = 10;
+  const plotHeight = height - topPad - bottomPad;
 
-function buildPastMonths(todayISO, count = 6) {
-  const [ty, tm] = todayISO.split('-').map(Number);
-  const months = [];
-  for (let offset = 0; offset < count; offset++) {
-    const d = new Date(ty, tm - 1 - offset, 1);
-    const year = d.getFullYear();
-    const month = d.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const leadingBlanks = (d.getDay() + 6) % 7;
-
-    const cells = [];
-    for (let i = 0; i < leadingBlanks; i++) {
-      cells.push({ key: `blank-${year}-${month}-${i}`, blank: true });
+  const { samples, maxVal } = useMemo(() => {
+    const src = values.length >= 2 ? values : [values[0] || 0, values[0] || 0];
+    const peak = Math.max(...src, 0);
+    const outCount = 38;
+    const out = [];
+    for (let i = 0; i < outCount; i += 1) {
+      const t = (i / (outCount - 1)) * (src.length - 1);
+      const lo = Math.floor(t);
+      const hi = Math.min(src.length - 1, lo + 1);
+      const frac = t - lo;
+      const mu = (1 - Math.cos(frac * Math.PI)) / 2;
+      out.push(src[lo] * (1 - mu) + src[hi] * mu);
     }
-    for (let day = 1; day <= daysInMonth; day++) {
-      const iso = toISO(year, month, day);
-      cells.push({
-        key: iso,
-        blank: false,
-        day,
-        iso,
-        isFuture: iso > todayISO,
-        isToday: iso === todayISO,
-      });
-    }
-    months.push({
-      key: `${year}-${month}`,
-      label: `${MONTH_NAMES[month]} ${year}`,
-      cells,
+    return { samples: out, maxVal: peak };
+  }, [values]);
+
+  const points = useMemo(() => {
+    if (!width) return [];
+    const usableW = Math.max(1, width);
+    return samples.map((val, idx) => {
+      const x = (idx / (samples.length - 1)) * usableW;
+      const ratio = maxVal > 0 ? val / maxVal : 0;
+      const y = topPad + (1 - ratio) * plotHeight;
+      return { x, y, val };
     });
-  }
-  return months;
-}
+  }, [samples, maxVal, width, plotHeight]);
 
-const AnalyticsDateModal = ({ visible, selectedISO, todayISO, onClose, onSelect }) => {
-  const months = useMemo(() => buildPastMonths(todayISO, 6), [todayISO]);
+  const colW = width > 0 ? width / samples.length + 0.8 : 0;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalSheet}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Select Analytics Date</Text>
-            <TouchableOpacity style={styles.modalCloseBtn} onPress={onClose}>
-              <Ionicons name="close" size={20} color={COLORS.textSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.weekHeader}>
-            {WEEKDAYS_MON_FIRST.map((day) => (
-              <Text key={day} style={styles.weekDayText}>
-                {day}
-              </Text>
+    <View style={styles.chartOuter}>
+      <View
+        style={[styles.chartPlot, { height }]}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0 && Math.abs(w - width) > 1) setWidth(w);
+        }}
+      >
+        {width > 0 && (
+          <>
+            {/* Soft area glow columns */}
+            {points.map((pt, idx) => (
+              <View
+                key={`area-${idx}`}
+                style={{
+                  position: 'absolute',
+                  left: pt.x - colW / 2,
+                  top: pt.y,
+                  bottom: 0,
+                  width: colW,
+                  backgroundColor:
+                    maxVal > 0 ? 'rgba(255, 255, 255, 0.13)' : 'rgba(255, 255, 255, 0.06)',
+                }}
+              />
             ))}
-          </View>
 
-          <ScrollView contentContainerStyle={styles.calendarContent}>
-            {months.map((month) => (
-              <View key={month.key} style={styles.monthBlock}>
-                <Text style={styles.monthLabel}>{month.label}</Text>
-                <View style={styles.daysGrid}>
-                  {month.cells.map((cell) => {
-                    if (cell.blank) {
-                      return <View key={cell.key} style={styles.dayCellWrap} />;
-                    }
-                    if (cell.isFuture) {
-                      return (
-                        <View key={cell.key} style={styles.dayCellWrap}>
-                          <Text style={styles.dayTextDisabled}>{cell.day}</Text>
-                        </View>
-                      );
-                    }
-                    const isSelected = cell.iso === selectedISO;
-                    return (
-                      <View key={cell.key} style={styles.dayCellWrap}>
-                        <TouchableOpacity
-                          style={[
-                            styles.dayBtn,
-                            cell.isToday && !isSelected && styles.dayBtnToday,
-                            isSelected && styles.dayBtnSelected,
-                          ]}
-                          onPress={() => {
-                            onSelect(cell.iso);
-                            onClose();
-                          }}
-                          activeOpacity={0.75}
-                        >
-                          <Text
-                            style={[
-                              styles.dayText,
-                              cell.isToday && !isSelected && styles.dayTextToday,
-                              isSelected && styles.dayTextSelected,
-                            ]}
-                          >
-                            {cell.day}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-        </View>
+            {/* Smooth polyline segments */}
+            {points.slice(0, -1).map((p1, idx) => {
+              const p2 = points[idx + 1];
+              const dx = p2.x - p1.x;
+              const dy = p2.y - p1.y;
+              const len = Math.hypot(dx, dy) + 1.2;
+              const cx = (p1.x + p2.x) / 2;
+              const cy = (p1.y + p2.y) / 2;
+              const angle = Math.atan2(dy, dx);
+              const thickness = 2.4;
+              return (
+                <View
+                  key={`seg-${idx}`}
+                  style={{
+                    position: 'absolute',
+                    left: cx - len / 2,
+                    top: cy - thickness / 2,
+                    width: len,
+                    height: thickness,
+                    borderRadius: thickness / 2,
+                    backgroundColor:
+                      maxVal > 0 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.45)',
+                    transform: [{ rotate: `${angle}rad` }],
+                  }}
+                />
+              );
+            })}
+          </>
+        )}
       </View>
-    </Modal>
+
+      <View style={styles.xAxisRow}>
+        {xLabels.map((lbl, idx) => (
+          <Text key={`${lbl}-${idx}`} style={styles.xAxisText}>
+            {lbl}
+          </Text>
+        ))}
+      </View>
+    </View>
   );
-};
+}
 
-export const AnalyticsScreen = ({ embedded = false }) => {
-  const { orders, items, categories } = useApp();
+export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
+  const { orders } = useApp();
+  const insets = useSafeAreaInsets();
   const blurTargetRef = useScreenBlurTarget();
-  const todayISO = IST_DATE_FMT.format(new Date());
-  const [todayYear, todayMonth] = todayISO.split('-').map(Number);
 
-  const [periodMode, setPeriodMode] = useState('today'); // 'today' | 'date' | 'week' | 'month'
+  const [todayISO] = useState(() => toISTDateISO(Date.now()));
+  const { year: todayYear, month: todayMonth } = useMemo(() => parseISODate(todayISO), [todayISO]);
+
+  // Active period filter state: 'day' | 'week' | 'month'
+  const [periodMode, setPeriodMode] = useState('day');
   const [selectedDateISO, setSelectedDateISO] = useState(todayISO);
   const [weekAnchorISO, setWeekAnchorISO] = useState(todayISO);
   const [monthCursor, setMonthCursor] = useState({ year: todayYear, monthIndex: todayMonth - 1 });
-  const [dateModalOpen, setDateModalOpen] = useState(false);
+  const [orderListFilter, setOrderListFilter] = useState('collected'); // 'collected' | 'all'
+  const [selectedOrder, setSelectedOrder] = useState(null);
+
+  // Calendar / Period Picker modal state
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [draftMode, setDraftMode] = useState('day');
+  const [draftDateISO, setDraftDateISO] = useState(todayISO);
+  const [draftWeekISO, setDraftWeekISO] = useState(todayISO);
+  const [draftMonth, setDraftMonth] = useState({ year: todayYear, monthIndex: todayMonth - 1 });
+  const [calendarMonth, setCalendarMonth] = useState({ year: todayYear, monthIndex: todayMonth - 1 });
+
+  const openPeriodPicker = () => {
+    Haptics.selectionAsync().catch(() => {});
+    setDraftMode(periodMode);
+    setDraftDateISO(selectedDateISO);
+    setDraftWeekISO(weekAnchorISO);
+    setDraftMonth(monthCursor);
+    const refISO =
+      periodMode === 'day'
+        ? selectedDateISO
+        : periodMode === 'week'
+        ? weekAnchorISO
+        : formatISO(monthCursor.year, monthCursor.monthIndex + 1, 1);
+    const parsed = parseISODate(refISO);
+    setCalendarMonth({ year: parsed.year, monthIndex: parsed.month - 1 });
+    setPickerOpen(true);
+  };
+
+  const applyPeriodPicker = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setPeriodMode(draftMode);
+    setSelectedDateISO(draftDateISO);
+    setWeekAnchorISO(draftWeekISO);
+    setMonthCursor(draftMonth);
+    setPickerOpen(false);
+  };
 
   const activeRange = useMemo(() => {
-    if (periodMode === 'today') {
-      return {
-        startISO: todayISO,
-        endISO: todayISO,
-        label: `Today • ${formatShortDate(todayISO)}`,
-        revenueLabel: "Today's Revenue",
-      };
-    }
-    if (periodMode === 'date') {
+    if (periodMode === 'day') {
       return {
         startISO: selectedDateISO,
         endISO: selectedDateISO,
-        label: formatFullDate(selectedDateISO),
-        revenueLabel:
-          selectedDateISO === todayISO ? "Today's Revenue" : `${formatShortDate(selectedDateISO)} Revenue`,
+        label: formatDisplayDate(selectedDateISO, todayISO),
+        modeLabel: 'Day',
       };
     }
     if (periodMode === 'week') {
-      const bounds = getWeekBounds(weekAnchorISO);
+      const wb = getWeekBounds(weekAnchorISO);
       return {
-        ...bounds,
-        label: `${formatShortDate(bounds.startISO)} – ${formatShortDate(bounds.endISO)}`,
-        revenueLabel: 'Weekly Revenue',
+        startISO: wb.startISO,
+        endISO: wb.endISO,
+        label: wb.label,
+        modeLabel: 'Week',
       };
     }
-    const { year, monthIndex } = monthCursor;
-    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    const mb = getMonthBounds(monthCursor.year, monthCursor.monthIndex);
     return {
-      startISO: toISO(year, monthIndex, 1),
-      endISO: toISO(year, monthIndex, daysInMonth),
-      year,
-      monthIndex,
-      daysInMonth,
-      label: `${MONTH_NAMES[monthIndex]} ${year}`,
-      revenueLabel: 'Monthly Revenue',
+      startISO: mb.startISO,
+      endISO: mb.endISO,
+      daysInMonth: mb.daysInMonth,
+      label: mb.label,
+      modeLabel: 'Month',
     };
-  }, [periodMode, todayISO, selectedDateISO, weekAnchorISO, monthCursor]);
+  }, [periodMode, selectedDateISO, weekAnchorISO, monthCursor, todayISO]);
 
-  // Only completed orders ('completed', 'served', 'delivered') within the selected period
-  const completedOrdersInRange = useMemo(() => {
-    return orders.filter((order) => {
-      if (!COMPLETED_STATUSES.includes(order.status)) return false;
-      const dateVal = order.createdAt || order.startTime;
-      if (!dateVal) return false;
-      const d = new Date(dateVal);
-      if (isNaN(d.getTime())) return false;
-      const orderISO = IST_DATE_FMT.format(d);
-      return orderISO >= activeRange.startISO && orderISO <= activeRange.endISO;
-    });
-  }, [orders, activeRange]);
-
-  const metrics = useMemo(() => {
-    const revenue = completedOrdersInRange.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
-    const count = completedOrdersInRange.length;
-    const durations = completedOrdersInRange
-      .filter((o) => Number(o.durationMinutes) > 0)
-      .map((o) => Number(o.durationMinutes));
-    const avgPrep = durations.length
-      ? Math.round(durations.reduce((sum, v) => sum + v, 0) / durations.length)
-      : 0;
-    const readyCount = completedOrdersInRange.filter((o) =>
-      ['ready', 'completed', 'served'].includes(o.status)
-    ).length;
-    const deliveredCount = completedOrdersInRange.filter((o) => o.status === 'delivered').length;
-
-    return {
-      revenue,
-      count,
-      avgOrderValue: count > 0 ? Math.round(revenue / count) : 0,
-      avgPrepMinutes: avgPrep,
-      readyCount,
-      deliveredCount,
-    };
-  }, [completedOrdersInRange]);
-
-  // Chart data adapted for Today/Date (hourly), Week (Mon-Sun), or Month (Weeks 1-5)
-  const chartModel = useMemo(() => {
-    if (periodMode === 'today' || periodMode === 'date') {
-      const buckets = [
-        { label: '10 AM', startH: 0, endH: 11, orders: 0 },
-        { label: '12 PM', startH: 11, endH: 13, orders: 0 },
-        { label: '2 PM', startH: 13, endH: 15, orders: 0 },
-        { label: '4 PM', startH: 15, endH: 17, orders: 0 },
-        { label: '6 PM', startH: 17, endH: 19, orders: 0 },
-        { label: '8 PM', startH: 19, endH: 24, orders: 0 },
-      ];
-
-      completedOrdersInRange.forEach((o) => {
-        const d = new Date(o.createdAt || o.startTime);
-        const h = Number(IST_HOUR_FMT.format(d));
-        const b = buckets.find((slot) => h >= slot.startH && h < slot.endH);
-        if (b) b.orders += 1;
-      });
-
-      const maxOrders = Math.max(1, ...buckets.map((b) => b.orders));
-      const bars = buckets.map((b) => ({
-        label: b.label,
-        orders: b.orders,
-        height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 8,
-      }));
-      const top = [...bars].sort((a, b) => b.orders - a.orders)[0];
-
-      return {
-        title: 'Peak Completed Hours',
-        subtitle: `Completed orders on ${periodMode === 'today' ? 'today' : formatShortDate(selectedDateISO)}`,
-        peakLabel: top && top.orders > 0 ? `Peak: ${top.label}` : 'No Completed Orders',
-        bars,
-      };
-    }
-
-    if (periodMode === 'week') {
-      const days = activeRange.days || [];
-      const barsRaw = days.map((iso, idx) => ({
-        iso,
-        label: WEEKDAYS_MON_FIRST[idx],
-        orders: 0,
-      }));
-
-      completedOrdersInRange.forEach((o) => {
-        const orderISO = IST_DATE_FMT.format(new Date(o.createdAt || o.startTime));
-        const slot = barsRaw.find((b) => b.iso === orderISO);
-        if (slot) slot.orders += 1;
-      });
-
-      const maxOrders = Math.max(1, ...barsRaw.map((b) => b.orders));
-      const bars = barsRaw.map((b) => ({
-        label: b.label,
-        orders: b.orders,
-        height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 8,
-      }));
-      const top = [...bars].sort((a, b) => b.orders - a.orders)[0];
-
-      return {
-        title: 'Weekly Completed Orders',
-        subtitle: activeRange.label,
-        peakLabel: top && top.orders > 0 ? `Best Day: ${top.label}` : 'No Completed Orders',
-        bars,
-      };
-    }
-
-    // Month mode: Group into Weeks 1..5
-    const buckets = [
-      { label: 'Wk 1', minD: 1, maxD: 7, orders: 0 },
-      { label: 'Wk 2', minD: 8, maxD: 14, orders: 0 },
-      { label: 'Wk 3', minD: 15, maxD: 21, orders: 0 },
-      { label: 'Wk 4', minD: 22, maxD: 28, orders: 0 },
-      { label: 'Wk 5', minD: 29, maxD: 31, orders: 0 },
-    ];
-
-    completedOrdersInRange.forEach((o) => {
-      const orderISO = IST_DATE_FMT.format(new Date(o.createdAt || o.startTime));
-      const dayNum = Number(orderISO.split('-')[2]);
-      const slot = buckets.find((b) => dayNum >= b.minD && dayNum <= b.maxD);
-      if (slot) slot.orders += 1;
-    });
-
-    const maxOrders = Math.max(1, ...buckets.map((b) => b.orders));
-    const bars = buckets.map((b) => ({
-      label: b.label,
-      orders: b.orders,
-      height: b.orders > 0 ? Math.max(20, Math.round((b.orders / maxOrders) * 100)) : 8,
-    }));
-    const top = [...bars].sort((a, b) => b.orders - a.orders)[0];
-
-    return {
-      title: 'Monthly Completed Orders',
-      subtitle: activeRange.label,
-      peakLabel: top && top.orders > 0 ? `Peak: ${top.label}` : 'No Completed Orders',
-      bars,
-    };
-  }, [periodMode, selectedDateISO, activeRange, completedOrdersInRange]);
-
-  // Top Selling Cakes computed strictly from completed orders in the selected period
-  const topSellers = useMemo(() => {
-    const catMap = {};
-    (categories || []).forEach((c) => {
-      catMap[c._id] = c.name;
-    });
-    const itemCatMap = {};
-    (items || []).forEach((it) => {
-      itemCatMap[it.name] = catMap[it.categoryId] || 'Cake Special';
-    });
-
-    const itemMap = {};
-    completedOrdersInRange.forEach((o) => {
-      (o.items || []).forEach((it) => {
-        const key = it.name || 'Special Cake';
-        if (!itemMap[key]) {
-          itemMap[key] = {
-            name: key,
-            category: itemCatMap[key] || 'Cake Special',
-            sold: 0,
-            revenue: 0,
-          };
-        }
-        const qty = Number(it.qty) || 1;
-        itemMap[key].sold += qty;
-        itemMap[key].revenue += (Number(it.price) || 0) * qty;
-      });
-    });
-
-    const list = Object.values(itemMap);
-    if (list.length === 0) return [];
-    list.sort((a, b) => b.sold - a.sold);
-    const totalSold = list.reduce((s, i) => s + i.sold, 0) || 1;
-    return list.slice(0, 5).map((it) => ({
-      name: it.name,
-      category: it.category,
-      sold: it.sold,
-      revenue: `₹${it.revenue.toLocaleString()}`,
-      percentage: Math.round((it.sold / totalSold) * 100),
-    }));
-  }, [completedOrdersInRange, items, categories]);
-
-  const stepMonth = (delta) => {
-    setMonthCursor((prev) => {
-      const next = new Date(prev.year, prev.monthIndex + delta, 1);
-      const nextYear = next.getFullYear();
-      const nextMonthIdx = next.getMonth();
-      if (nextYear > todayYear || (nextYear === todayYear && nextMonthIdx > todayMonth - 1)) {
-        return prev;
-      }
-      return { year: nextYear, monthIndex: nextMonthIdx };
-    });
-  };
-
-  const canStepNext =
-    periodMode === 'date'
-      ? selectedDateISO < todayISO
-      : periodMode === 'week'
-      ? activeRange.endISO < todayISO
-      : periodMode === 'month'
-      ? monthCursor.year < todayYear || monthCursor.monthIndex < todayMonth - 1
-      : false;
+  const canStepNext = useMemo(() => {
+    if (periodMode === 'day') return selectedDateISO < todayISO;
+    if (periodMode === 'week') return activeRange.endISO < todayISO;
+    return monthCursor.year < todayYear || monthCursor.monthIndex < todayMonth - 1;
+  }, [periodMode, selectedDateISO, todayISO, activeRange.endISO, monthCursor, todayYear, todayMonth]);
 
   const handleStepPeriod = (delta) => {
-    if (periodMode === 'date') {
+    Haptics.selectionAsync().catch(() => {});
+    if (periodMode === 'day') {
       const next = shiftISO(selectedDateISO, delta);
       if (next <= todayISO) setSelectedDateISO(next);
     } else if (periodMode === 'week') {
       const nextAnchor = shiftISO(weekAnchorISO, delta * 7);
       const nextBounds = getWeekBounds(nextAnchor);
       if (nextBounds.startISO <= todayISO) setWeekAnchorISO(nextAnchor);
-    } else if (periodMode === 'month') {
-      stepMonth(delta);
+    } else {
+      setMonthCursor((prev) => {
+        const dt = new Date(Date.UTC(prev.year, prev.monthIndex + delta, 1));
+        const y = dt.getUTCFullYear();
+        const m = dt.getUTCMonth();
+        if (y > todayYear || (y === todayYear && m > todayMonth - 1)) return prev;
+        return { year: y, monthIndex: m };
+      });
     }
   };
 
-  const Wrapper = embedded ? View : SafeAreaView;
+  // Orders & Collections in the selected period
+  const periodSummary = useMemo(() => {
+    const inPeriod = [];
+    const collected = [];
+    const pending = [];
+
+    for (const order of orders) {
+      if (order.status === 'cancelled') continue;
+      const ts = getOrderTimestamp(order);
+      const iso = toISTDateISO(ts);
+      if (iso < activeRange.startISO || iso > activeRange.endISO) continue;
+      const row = { ...order, _periodTs: ts, _periodISO: iso };
+      inPeriod.push(row);
+      if (COLLECTED_STATUSES.includes(order.status)) {
+        collected.push(row);
+      } else {
+        pending.push(row);
+      }
+    }
+
+    collected.sort((a, b) => new Date(b._periodTs).getTime() - new Date(a._periodTs).getTime());
+    inPeriod.sort((a, b) => new Date(b._periodTs).getTime() - new Date(a._periodTs).getTime());
+
+    const collectedTotal = collected.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const pendingTotal = pending.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const avgOrder = collected.length > 0 ? Math.round(collectedTotal / collected.length) : 0;
+
+    return {
+      collected,
+      inPeriod,
+      pending,
+      collectedTotal,
+      pendingTotal,
+      avgOrder,
+    };
+  }, [orders, activeRange]);
+
+  // Smooth chart buckets for Day / Week / Month
+  const chartModel = useMemo(() => {
+    if (periodMode === 'day') {
+      const slots = [
+        { label: '09', minH: 0, maxH: 11, amount: 0 },
+        { label: '12', minH: 11, maxH: 14, amount: 0 },
+        { label: '15', minH: 14, maxH: 17, amount: 0 },
+        { label: '18', minH: 17, maxH: 20, amount: 0 },
+        { label: '21', minH: 20, maxH: 24, amount: 0 },
+      ];
+      for (const ord of periodSummary.collected) {
+        const h = toISTHour(ord._periodTs);
+        const slot = slots.find((s) => h >= s.minH && h < s.maxH) || slots[slots.length - 1];
+        slot.amount += Number(ord.total) || 0;
+      }
+      return {
+        values: slots.map((s) => s.amount),
+        xLabels: ['9 AM', '12 PM', '3 PM', '6 PM', '9 PM'],
+      };
+    }
+
+    if (periodMode === 'week') {
+      const dayTotals = WEEKDAYS_SHORT.map(() => 0);
+      for (const ord of periodSummary.collected) {
+        const idx = getWeekdayIndexMon0(ord._periodISO);
+        dayTotals[idx] += Number(ord.total) || 0;
+      }
+      return {
+        values: dayTotals,
+        xLabels: WEEKDAYS_SHORT,
+      };
+    }
+
+    // Month: bucket by day of month 1..daysInMonth
+    const days = activeRange.daysInMonth || 30;
+    const dailyTotals = Array.from({ length: days }, () => 0);
+    for (const ord of periodSummary.collected) {
+      const { day } = parseISODate(ord._periodISO);
+      if (day >= 1 && day <= days) {
+        dailyTotals[day - 1] += Number(ord.total) || 0;
+      }
+    }
+    return {
+      values: dailyTotals,
+      xLabels: ['01', '05', '10', '15', '20', '25', String(days).padStart(2, '0')],
+    };
+  }, [periodMode, periodSummary.collected, activeRange.daysInMonth]);
+
+  // Calendar grid cells for the picker modal
+  const calendarWeeks = useMemo(() => {
+    const firstISO = formatISO(calendarMonth.year, calendarMonth.monthIndex + 1, 1);
+    const daysInMonth = new Date(
+      Date.UTC(calendarMonth.year, calendarMonth.monthIndex + 1, 0)
+    ).getUTCDate();
+    const leadBlanks = getWeekdayIndexMon0(firstISO);
+    const cells = [];
+    for (let i = 0; i < leadBlanks; i += 1) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      cells.push(formatISO(calendarMonth.year, calendarMonth.monthIndex + 1, d));
+    }
+    while (cells.length % 7 !== 0) cells.push(null);
+
+    const rows = [];
+    for (let i = 0; i < cells.length; i += 7) {
+      const weekCells = cells.slice(i, i + 7);
+      const firstValid = weekCells.find(Boolean);
+      const bounds = firstValid ? getWeekBounds(firstValid) : null;
+      rows.push({ cells: weekCells, bounds });
+    }
+    return rows;
+  }, [calendarMonth]);
+
+  const stepCalendarMonth = (delta) => {
+    Haptics.selectionAsync().catch(() => {});
+    setCalendarMonth((prev) => {
+      const dt = new Date(Date.UTC(prev.year, prev.monthIndex + delta, 1));
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth();
+      if (y > todayYear || (y === todayYear && m > todayMonth - 1)) return prev;
+      return { year: y, monthIndex: m };
+    });
+  };
+
+  const canNextCalendarMonth =
+    calendarMonth.year < todayYear || calendarMonth.monthIndex < todayMonth - 1;
+
+  const amountParts = formatRupeesParts(periodSummary.collectedTotal);
+  const displayedOrders = useMemo(
+    () => (orderListFilter === 'collected' ? periodSummary.collected : periodSummary.inPeriod),
+    [orderListFilter, periodSummary.collected, periodSummary.inPeriod]
+  );
+
+  const dateSections = useMemo(() => {
+    if (periodMode === 'day') return [];
+    const groups = new Map();
+    for (const ord of displayedOrders) {
+      const iso = ord._periodISO;
+      if (!groups.has(iso)) {
+        const weekday = WEEKDAYS_SHORT[getWeekdayIndexMon0(iso)];
+        const { day, month } = parseISODate(iso);
+        const title =
+          iso === todayISO
+            ? `Today · ${day} ${MONTH_SHORT[month - 1]}`
+            : iso === shiftISO(todayISO, -1)
+            ? `Yesterday · ${day} ${MONTH_SHORT[month - 1]}`
+            : `${weekday} · ${day} ${MONTH_SHORT[month - 1]}`;
+        groups.set(iso, { iso, title, orders: [], collectedTotal: 0 });
+      }
+      const grp = groups.get(iso);
+      grp.orders.push(ord);
+      if (COLLECTED_STATUSES.includes(ord.status)) {
+        grp.collectedTotal += Number(ord.total) || 0;
+      }
+    }
+    return [...groups.values()].sort((a, b) => b.iso.localeCompare(a.iso));
+  }, [periodMode, displayedOrders, todayISO]);
+
+  const draftWeekBounds = getWeekBounds(draftWeekISO);
+
+  const renderOrderRow = (ord) => {
+    const orderNum = ord.orderNumber || ord.orderNo?.replace('ORD-', '') || '101';
+    const dt = new Date(ord._periodTs);
+    const timeStr = Number.isNaN(dt.getTime())
+      ? ''
+      : dt.toLocaleString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+    const itemsSummary = (ord.items || []).map((it) => `${it.qty}× ${it.name}`).join(', ');
+    const isCollected = COLLECTED_STATUSES.includes(ord.status);
+
+    return (
+      <PressableScale
+        key={ord._id}
+        style={styles.orderRowCard}
+        onPress={() => setSelectedOrder(ord)}
+        haptic={false}
+        scaleTo={0.985}
+        accessibilityLabel={`Order #${orderNum}, ₹${ord.total}`}
+      >
+        <View style={styles.orderRowTop}>
+          <View style={styles.orderRowLeft}>
+            <Text style={styles.orderNumberText}>#{orderNum}</Text>
+            <Text style={styles.orderCustomerText} numberOfLines={1}>
+              {ord.customerName || ord.name || 'Customer'}
+            </Text>
+          </View>
+          <StatusBadge status={ord.status} size="small" />
+        </View>
+
+        <Text style={styles.orderItemsText} numberOfLines={1}>
+          {itemsSummary || 'Cake order'}
+        </Text>
+
+        <View style={styles.orderRowBottom}>
+          <Text style={styles.orderTimeText}>{timeStr}</Text>
+          <View style={styles.orderAmountWrap}>
+            <Text style={styles.orderAmountHint}>{isCollected ? 'Collected' : 'Expected'}</Text>
+            <Text
+              style={[
+                styles.orderAmountText,
+                !isCollected && { color: COLORS.textSecondary },
+              ]}
+            >
+              ₹{Number(ord.total || 0).toLocaleString('en-IN')}
+            </Text>
+          </View>
+        </View>
+      </PressableScale>
+    );
+  };
 
   return (
-    <Wrapper style={[styles.safeArea, embedded && styles.safeAreaEmbedded]}>
-      {!embedded && <Header />}
-
+    <View style={[styles.screen, embedded && styles.screenEmbedded]}>
       <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Period Filter Switcher */}
-        <View style={styles.periodCard}>
-          <View style={styles.segmentRow}>
-            {[
-              { key: 'today', label: 'Today' },
-              { key: 'date', label: 'Date' },
-              { key: 'week', label: 'Week' },
-              { key: 'month', label: 'Month' },
-            ].map((tab) => {
-              const active = periodMode === tab.key;
-              return (
-                <TouchableOpacity
-                  key={tab.key}
-                  style={[styles.segmentBtn, active && styles.segmentBtnActive]}
-                  onPress={() => setPeriodMode(tab.key)}
-                  activeOpacity={0.8}
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 104 }}
+        >
+          {/* Purple Gradient-Layered Hero Header matching reference UI */}
+          <View style={[styles.hero, { paddingTop: Math.max(insets.top, 14) + 4 }]}>
+            <View pointerEvents="none" style={styles.heroGlowTopRight} />
+            <View pointerEvents="none" style={styles.heroGlowBottomLeft} />
+
+            <ServerStatusBanner />
+
+            {/* Top Bar: Back + Finance + Calendar Icon */}
+            <View style={styles.heroNavRow}>
+              {onBack ? (
+                <PressableScale
+                  onPress={onBack}
+                  haptic="selection"
+                  style={styles.heroIconBtn}
+                  accessibilityLabel="Back to Catalog"
                 >
-                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                    {tab.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Date / Week / Month Navigator */}
-          <View style={styles.rangeNavigator}>
-            {periodMode !== 'today' ? (
-              <TouchableOpacity
-                style={styles.navArrowBtn}
-                onPress={() => handleStepPeriod(-1)}
-                accessibilityLabel="Previous period"
-              >
-                <Ionicons name="chevron-back" size={16} color={COLORS.primaryDark} />
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.navSpacer} />
-            )}
-
-            <TouchableOpacity
-              style={styles.rangeCenterBtn}
-              disabled={periodMode !== 'date'}
-              onPress={() => periodMode === 'date' && setDateModalOpen(true)}
-              activeOpacity={0.75}
-            >
-              <Ionicons name="calendar-outline" size={14} color={COLORS.primary} />
-              <Text style={styles.rangeLabelText}>{activeRange.label}</Text>
-              {periodMode === 'date' && (
-                <Ionicons name="chevron-down" size={13} color={COLORS.textSecondary} />
+                  <Ionicons name="arrow-back" size={20} color={COLORS.textWhite} />
+                </PressableScale>
+              ) : (
+                <View style={styles.heroIconSpacer} />
               )}
-            </TouchableOpacity>
 
-            {periodMode !== 'today' ? (
-              <TouchableOpacity
-                style={[styles.navArrowBtn, !canStepNext && { opacity: 0.35 }]}
-                disabled={!canStepNext}
-                onPress={() => canStepNext && handleStepPeriod(1)}
-                accessibilityLabel="Next period"
+              <Text style={styles.heroTitle}>Finance</Text>
+
+              <PressableScale
+                onPress={openPeriodPicker}
+                haptic="selection"
+                style={styles.heroIconBtn}
+                accessibilityLabel="Select day, week, or month view"
               >
-                <Ionicons name="chevron-forward" size={16} color={COLORS.primaryDark} />
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.navSpacer} />
-            )}
-          </View>
-
-          <Text style={styles.completedOnlyNote}>
-            Showing completed &amp; delivered orders only
-          </Text>
-        </View>
-
-        {/* Metric Cards Grid */}
-        <View style={styles.metricsGrid}>
-          <View style={styles.metricCard}>
-            <View style={styles.metricIconWrap}>
-              <Ionicons name="cash-outline" size={18} color={COLORS.primary} />
+                <Ionicons name="calendar-outline" size={20} color={COLORS.textWhite} />
+              </PressableScale>
             </View>
-            <Text style={styles.metricLabel}>{activeRange.revenueLabel}</Text>
-            <Text style={styles.metricValue}>₹{metrics.revenue.toLocaleString()}</Text>
-          </View>
 
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIconWrap, { backgroundColor: COLORS.successLight }]}>
-              <Ionicons name="checkmark-done-outline" size={18} color={COLORS.success} />
-            </View>
-            <Text style={styles.metricLabel}>Completed Orders</Text>
-            <Text style={styles.metricValue}>{metrics.count}</Text>
-            <Text style={styles.metricSub}>Ready &amp; delivered</Text>
-          </View>
-
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIconWrap, { backgroundColor: COLORS.infoLight }]}>
-              <Ionicons name="pie-chart-outline" size={18} color={COLORS.info} />
-            </View>
-            <Text style={styles.metricLabel}>Avg. Order Value</Text>
-            <Text style={styles.metricValue}>₹{metrics.avgOrderValue}</Text>
-            <Text style={styles.metricSub}>Per completed order</Text>
-          </View>
-
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIconWrap, { backgroundColor: COLORS.primaryLight }]}>
-              <Ionicons name="timer-outline" size={18} color={COLORS.accent} />
-            </View>
-            <Text style={styles.metricLabel}>Avg. Kitchen Speed</Text>
-            <Text style={styles.metricValue}>{metrics.avgPrepMinutes} mins</Text>
-            <Text style={styles.metricSub}>Order to ready</Text>
-          </View>
-        </View>
-
-        {/* Volume Breakdown Chart */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={styles.sectionTitle}>{chartModel.title}</Text>
-              <Text style={styles.sectionSubtitle}>{chartModel.subtitle}</Text>
-            </View>
-            <View style={styles.peakPill}>
-              <Ionicons name="sparkles" size={11} color={COLORS.primaryDark} />
-              <Text style={styles.peakPillText}>{chartModel.peakLabel}</Text>
-            </View>
-          </View>
-
-          <View style={styles.barChartContainer}>
-            {chartModel.bars.map((item, idx) => (
-              <View key={idx} style={styles.barColumn}>
-                <Text style={styles.barValue}>{item.orders}</Text>
-                <View style={styles.barTrack}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      {
-                        height: `${item.height}%`,
-                        backgroundColor:
-                          item.orders > 0 && item.height >= 75 ? COLORS.primary : COLORS.primaryLight,
-                      },
-                    ]}
-                  />
-                </View>
-                <Text style={styles.barHour}>{item.label}</Text>
+            {/* Big Amount Collected Display */}
+            <View style={styles.heroAmountBlock}>
+              <View style={styles.heroAmountRow}>
+                <Text style={styles.heroCurrency}>₹</Text>
+                <Text style={styles.heroAmountWhole}>{amountParts.whole}</Text>
+                {amountParts.decimal ? (
+                  <Text style={styles.heroAmountDec}>{amountParts.decimal}</Text>
+                ) : null}
               </View>
-            ))}
-          </View>
-        </View>
 
-        {/* Completed Orders Stage Split */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Completed Orders Breakdown</Text>
-          <Text style={styles.sectionSubtitle}>Ready for pickup vs. delivered in this period</Text>
+              {/* Period Stepper & Mode Pill */}
+              <View style={styles.heroPeriodRow}>
+                <PressableScale
+                  onPress={() => handleStepPeriod(-1)}
+                  haptic="selection"
+                  style={styles.heroStepBtn}
+                  accessibilityLabel={`Previous ${activeRange.modeLabel.toLowerCase()}`}
+                >
+                  <Ionicons name="chevron-back" size={16} color="rgba(255,255,255,0.88)" />
+                </PressableScale>
 
-          <View style={styles.ratioBar}>
-            <View
-              style={[
-                styles.ratioSegment,
-                { flex: Math.max(1, metrics.deliveredCount), backgroundColor: COLORS.success },
-              ]}
-            />
-            <View
-              style={[
-                styles.ratioSegment,
-                { flex: Math.max(1, metrics.readyCount), backgroundColor: COLORS.primary },
-              ]}
-            />
-          </View>
-
-          <View style={styles.legendRow}>
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: COLORS.success }]} />
-              <Text style={styles.legendText}>Delivered ({metrics.deliveredCount})</Text>
-            </View>
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: COLORS.primary }]} />
-              <Text style={styles.legendText}>Ready ({metrics.readyCount})</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Top 5 Best Selling Cakes */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Top Selling Cakes</Text>
-          <Text style={styles.sectionSubtitle}>Best performers from completed orders</Text>
-
-          <View style={styles.sellersList}>
-            {topSellers.length === 0 ? (
-              <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-                <Ionicons name="stats-chart-outline" size={30} color={COLORS.textLight} />
-                <Text style={{ fontSize: 13, color: COLORS.textSecondary, marginTop: 8, fontWeight: '600' }}>
-                  No Completed Cake Sales
-                </Text>
-                <Text style={{ fontSize: 11, color: COLORS.textLight, marginTop: 2, textAlign: 'center' }}>
-                  Completed orders in this period will populate the leaderboard.
-                </Text>
-              </View>
-            ) : (
-              topSellers.map((cake, idx) => (
-                <View key={idx} style={styles.sellerRow}>
-                  <View style={styles.rankBadge}>
-                    <Text style={styles.rankText}>#{idx + 1}</Text>
+                <PressableScale
+                  onPress={openPeriodPicker}
+                  haptic="selection"
+                  style={styles.heroPeriodPill}
+                  accessibilityLabel="Change view period"
+                >
+                  <Text style={styles.heroPeriodLabel}>{activeRange.label}</Text>
+                  <View style={styles.heroModeTag}>
+                    <Text style={styles.heroModeTagText}>{activeRange.modeLabel}</Text>
                   </View>
-                  <View style={{ flex: 1, marginHorizontal: 10 }}>
-                    <Text style={styles.cakeName}>{cake.name}</Text>
-                    <Text style={styles.cakeCategory}>
-                      {cake.category} • {cake.sold} {cake.sold === 1 ? 'cake' : 'cakes'}
-                    </Text>
-                    <View style={styles.progressBar}>
-                      <View
-                        style={[
-                          styles.progressFill,
-                          { width: `${cake.percentage}%`, backgroundColor: COLORS.primary },
-                        ]}
-                      />
+                </PressableScale>
+
+                <PressableScale
+                  onPress={() => canStepNext && handleStepPeriod(1)}
+                  disabled={!canStepNext}
+                  haptic="selection"
+                  style={[styles.heroStepBtn, !canStepNext && { opacity: 0.3 }]}
+                  accessibilityLabel={`Next ${activeRange.modeLabel.toLowerCase()}`}
+                >
+                  <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.88)" />
+                </PressableScale>
+              </View>
+            </View>
+
+            {/* Smooth White Curve Chart */}
+            <FinanceCurveChart values={chartModel.values} xLabels={chartModel.xLabels} />
+          </View>
+
+          {/* Lower Content: Summary Metrics + Collected Orders */}
+          <View style={styles.body}>
+            <View style={styles.summaryRow}>
+              <View style={styles.summaryCard}>
+                <View style={[styles.summaryIconBox, { backgroundColor: COLORS.successLight }]}>
+                  <Ionicons name="cash-outline" size={17} color={COLORS.success} />
+                </View>
+                <Text style={styles.summaryLabel}>Amount Collected</Text>
+                <Text style={styles.summaryValue}>
+                  ₹{periodSummary.collectedTotal.toLocaleString('en-IN')}
+                </Text>
+                <Text style={styles.summaryMeta}>
+                  {periodSummary.collected.length}{' '}
+                  {periodSummary.collected.length === 1 ? 'order' : 'orders'} delivered
+                </Text>
+              </View>
+
+              <View style={styles.summaryCard}>
+                <View style={[styles.summaryIconBox, { backgroundColor: COLORS.primaryLight }]}>
+                  <Ionicons name="receipt-outline" size={17} color={COLORS.primaryDark} />
+                </View>
+                <Text style={styles.summaryLabel}>Total Orders</Text>
+                <Text style={styles.summaryValue}>{periodSummary.inPeriod.length}</Text>
+                <Text style={styles.summaryMeta}>
+                  {periodSummary.pending.length > 0
+                    ? `₹${periodSummary.pendingTotal.toLocaleString('en-IN')} in progress`
+                    : periodSummary.avgOrder > 0
+                    ? `Avg ₹${periodSummary.avgOrder.toLocaleString('en-IN')}`
+                    : 'No pending orders'}
+                </Text>
+              </View>
+            </View>
+
+            {/* Orders List Header + Switcher */}
+            <View style={styles.listHeaderRow}>
+              <Text style={styles.listHeading}>Orders in Period</Text>
+              <View style={styles.toggleRow}>
+                {[
+                  { key: 'collected', label: `Collected (${periodSummary.collected.length})` },
+                  { key: 'all', label: `All (${periodSummary.inPeriod.length})` },
+                ].map((opt) => {
+                  const active = orderListFilter === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setOrderListFilter(opt.key);
+                      }}
+                      style={[styles.toggleChip, active && styles.toggleChipActive]}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={[styles.toggleChipText, active && styles.toggleChipTextActive]}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {displayedOrders.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="wallet-outline" size={34} color={COLORS.textLight} />
+                <Text style={styles.emptyTitle}>No collections in this period</Text>
+                <Text style={styles.emptySub}>
+                  Tap the calendar icon at the top right to switch Day, Week, or Month.
+                </Text>
+              </View>
+            ) : periodMode === 'day' ? (
+              <View style={styles.ordersStack}>{displayedOrders.map(renderOrderRow)}</View>
+            ) : (
+              <View style={styles.sectionsStack}>
+                {dateSections.map((section) => (
+                  <View key={section.iso} style={styles.dateSectionGroup}>
+                    <View style={styles.dateSeparatorHeader}>
+                      <View style={styles.dateSeparatorLeft}>
+                        <View style={styles.dateCalendarIcon}>
+                          <Ionicons name="calendar" size={12} color={COLORS.primaryDark} />
+                        </View>
+                        <Text style={styles.dateSeparatorTitle}>{section.title}</Text>
+                      </View>
+                      <Text style={styles.dateSeparatorMeta}>
+                        {section.orders.length}{' '}
+                        {section.orders.length === 1 ? 'order' : 'orders'} · ₹
+                        {section.collectedTotal.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                    <View style={styles.ordersStack}>
+                      {section.orders.map(renderOrderRow)}
                     </View>
                   </View>
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={styles.cakeRevenue}>{cake.revenue}</Text>
-                    <Text style={styles.cakeShare}>{cake.percentage}% share</Text>
-                  </View>
-                </View>
-              ))
+                ))}
+              </View>
             )}
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
       </BlurTargetView>
 
-      <AnalyticsDateModal
-        visible={dateModalOpen}
-        selectedISO={selectedDateISO}
-        todayISO={todayISO}
-        onClose={() => setDateModalOpen(false)}
-        onSelect={setSelectedDateISO}
+      {/* Calendar / Day-Week-Month Period Picker Sheet */}
+      <LiquidFilterSheet
+        visible={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        title="Select Period"
+        subtitle="Switch between Day, Week, and Month views"
+        maxHeightRatio={0.82}
+        footer={
+          <PressableScale
+            onPress={applyPeriodPicker}
+            haptic="light"
+            style={styles.applyBtn}
+            accessibilityLabel="Apply selected period"
+          >
+            <Text style={styles.applyBtnText}>Show {draftMode === 'day' ? 'Day' : draftMode === 'week' ? 'Week' : 'Month'}</Text>
+          </PressableScale>
+        }
+      >
+        {/* Mode Switcher: Day | Week | Month */}
+        <View style={styles.modeSwitcher}>
+          {[
+            { key: 'day', label: 'Day', icon: 'today-outline' },
+            { key: 'week', label: 'Week', icon: 'calendar-number-outline' },
+            { key: 'month', label: 'Month', icon: 'calendar-outline' },
+          ].map((m) => {
+            const active = draftMode === m.key;
+            return (
+              <TouchableOpacity
+                key={m.key}
+                style={[styles.modeTab, active && styles.modeTabActive]}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setDraftMode(m.key);
+                }}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name={m.icon}
+                  size={15}
+                  color={active ? COLORS.textWhite : COLORS.textSecondary}
+                />
+                <Text style={[styles.modeTabText, active && styles.modeTabTextActive]}>
+                  {m.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {draftMode === 'month' ? (
+          /* Month Set Grid */
+          <View style={styles.pickerSection}>
+            <View style={styles.calHeader}>
+              <TouchableOpacity
+                style={styles.calNavBtn}
+                onPress={() =>
+                  setCalendarMonth((prev) => ({ ...prev, year: prev.year - 1 }))
+                }
+              >
+                <Ionicons name="chevron-back" size={17} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+              <Text style={styles.calHeaderTitle}>{calendarMonth.year}</Text>
+              <TouchableOpacity
+                style={[
+                  styles.calNavBtn,
+                  calendarMonth.year >= todayYear && { opacity: 0.35 },
+                ]}
+                disabled={calendarMonth.year >= todayYear}
+                onPress={() =>
+                  setCalendarMonth((prev) => ({
+                    ...prev,
+                    year: Math.min(todayYear, prev.year + 1),
+                  }))
+                }
+              >
+                <Ionicons name="chevron-forward" size={17} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.monthGrid}>
+              {MONTH_SHORT.map((name, idx) => {
+                const disabled =
+                  calendarMonth.year > todayYear ||
+                  (calendarMonth.year === todayYear && idx > todayMonth - 1);
+                const selected =
+                  draftMonth.year === calendarMonth.year && draftMonth.monthIndex === idx;
+                return (
+                  <TouchableOpacity
+                    key={name}
+                    disabled={disabled}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setDraftMonth({ year: calendarMonth.year, monthIndex: idx });
+                    }}
+                    style={[
+                      styles.monthCell,
+                      selected && styles.monthCellSelected,
+                      disabled && { opacity: 0.35 },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.monthCellText,
+                        selected && styles.monthCellTextSelected,
+                      ]}
+                    >
+                      {name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ) : (
+          /* Day (Date Set) or Week (Week Set) Calendar Grid */
+          <View style={styles.pickerSection}>
+            <View style={styles.calHeader}>
+              <TouchableOpacity style={styles.calNavBtn} onPress={() => stepCalendarMonth(-1)}>
+                <Ionicons name="chevron-back" size={17} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+
+              <Text style={styles.calHeaderTitle}>
+                {MONTH_NAMES[calendarMonth.monthIndex]} {calendarMonth.year}
+              </Text>
+
+              <TouchableOpacity
+                style={[styles.calNavBtn, !canNextCalendarMonth && { opacity: 0.35 }]}
+                disabled={!canNextCalendarMonth}
+                onPress={() => stepCalendarMonth(1)}
+              >
+                <Ionicons name="chevron-forward" size={17} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Quick Today / This Week jump */}
+            <View style={styles.quickRow}>
+              <TouchableOpacity
+                style={styles.quickChip}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setCalendarMonth({ year: todayYear, monthIndex: todayMonth - 1 });
+                  if (draftMode === 'day') setDraftDateISO(todayISO);
+                  else setDraftWeekISO(todayISO);
+                }}
+              >
+                <Ionicons name="flash-outline" size={13} color={COLORS.primaryDark} />
+                <Text style={styles.quickChipText}>
+                  {draftMode === 'day' ? 'Jump to Today' : 'This Week'}
+                </Text>
+              </TouchableOpacity>
+              <Text style={styles.selectedPreviewText}>
+                {draftMode === 'day'
+                  ? formatDisplayDate(draftDateISO, todayISO)
+                  : draftWeekBounds.label}
+              </Text>
+            </View>
+
+            <View style={styles.weekdayRow}>
+              {WEEKDAYS_SHORT.map((d) => (
+                <Text key={d} style={styles.weekdayText}>
+                  {d[0]}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.calWeeksStack}>
+              {calendarWeeks.map((week, wIdx) => {
+                const isSelectedWeek =
+                  draftMode === 'week' &&
+                  week.bounds &&
+                  week.bounds.startISO === draftWeekBounds.startISO;
+                const weekFuture = week.bounds && week.bounds.startISO > todayISO;
+
+                return (
+                  <View
+                    key={`wk-${wIdx}`}
+                    style={[
+                      styles.calWeekRow,
+                      isSelectedWeek && styles.calWeekRowSelected,
+                    ]}
+                  >
+                    {week.cells.map((iso, dIdx) => {
+                      if (!iso) return <View key={`blank-${dIdx}`} style={styles.calDayCell} />;
+                      const { day } = parseISODate(iso);
+                      const isFuture = iso > todayISO;
+                      const isSelectedDay = draftMode === 'day' && iso === draftDateISO;
+                      const isToday = iso === todayISO;
+
+                      return (
+                        <TouchableOpacity
+                          key={iso}
+                          disabled={draftMode === 'day' ? isFuture : weekFuture}
+                          onPress={() => {
+                            Haptics.selectionAsync().catch(() => {});
+                            if (draftMode === 'day') {
+                              setDraftDateISO(iso);
+                            } else if (week.bounds) {
+                              setDraftWeekISO(week.bounds.startISO);
+                            }
+                          }}
+                          style={[
+                            styles.calDayCell,
+                            isSelectedDay && styles.calDayCellSelected,
+                            isToday && !isSelectedDay && !isSelectedWeek && styles.calDayToday,
+                            (draftMode === 'day' ? isFuture : weekFuture) && { opacity: 0.3 },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.calDayText,
+                              (isSelectedDay || isSelectedWeek) && styles.calDayTextSelected,
+                            ]}
+                          >
+                            {day}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )}
+      </LiquidFilterSheet>
+
+      <OrderDetailModal
+        order={orders.find((o) => o._id === selectedOrder?._id) || selectedOrder}
+        visible={Boolean(selectedOrder)}
+        onClose={() => setSelectedOrder(null)}
+        showActivityActor
       />
-    </Wrapper>
+    </View>
   );
 };
 
+export const FinanceScreen = AnalyticsScreen;
+
 const styles = StyleSheet.create({
-  safeArea: {
+  screen: {
     flex: 1,
     backgroundColor: COLORS.background,
   },
-  safeAreaEmbedded: {
-    backgroundColor: 'transparent',
+  screenEmbedded: {
+    backgroundColor: COLORS.background,
   },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 112,
+  hero: {
+    backgroundColor: '#5B21B6',
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    paddingBottom: 16,
+    overflow: 'hidden',
+    position: 'relative',
+    ...SHADOWS.md,
   },
-  periodCard: {
+  heroGlowTopRight: {
+    position: 'absolute',
+    top: -60,
+    right: -40,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: 'rgba(139, 92, 246, 0.45)',
+  },
+  heroGlowBottomLeft: {
+    position: 'absolute',
+    bottom: -40,
+    left: -50,
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    backgroundColor: 'rgba(62, 15, 141, 0.55)',
+  },
+  heroNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  heroIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroIconSpacer: {
+    width: 40,
+    height: 40,
+  },
+  heroTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.textWhite,
+    letterSpacing: 0.2,
+  },
+  heroAmountBlock: {
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    marginBottom: 6,
+  },
+  heroAmountRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'center',
+  },
+  heroCurrency: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: 'rgba(255, 255, 255, 0.92)',
+    marginRight: 3,
+  },
+  heroAmountWhole: {
+    fontSize: 40,
+    lineHeight: 46,
+    fontWeight: '800',
+    color: COLORS.textWhite,
+    letterSpacing: -0.8,
+    ...TYPE.tabular,
+  },
+  heroAmountDec: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: 'rgba(255, 255, 255, 0.8)',
+    marginLeft: 1,
+    ...TYPE.tabular,
+  },
+  heroPeriodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  heroStepBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroPeriodPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  heroPeriodLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.94)',
+  },
+  heroModeTag: {
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  heroModeTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.textWhite,
+    textTransform: 'uppercase',
+  },
+  chartOuter: {
+    paddingHorizontal: 16,
+    marginTop: 8,
+  },
+  chartPlot: {
+    width: '100%',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  xAxisRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    paddingHorizontal: 2,
+  },
+  xAxisText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.72)',
+    ...TYPE.tabular,
+  },
+  body: {
+    paddingHorizontal: 14,
+    paddingTop: 14,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 16,
+  },
+  summaryCard: {
+    flex: 1,
     backgroundColor: COLORS.surface,
     borderRadius: 18,
-    padding: 12,
-    marginBottom: 16,
+    padding: 14,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    gap: 10,
     ...SHADOWS.sm,
   },
-  segmentRow: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 9,
+  summaryIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
   },
-  segmentBtnActive: {
-    backgroundColor: COLORS.surface,
-    ...SHADOWS.sm,
-  },
-  segmentText: {
-    fontSize: 12,
+  summaryLabel: {
+    ...TYPE.caption,
     fontWeight: '600',
     color: COLORS.textSecondary,
   },
-  segmentTextActive: {
-    color: COLORS.primaryDark,
+  summaryValue: {
+    fontFamily: FONTS.display,
+    fontSize: 22,
     fontWeight: '700',
+    color: COLORS.textPrimary,
+    marginTop: 2,
+    ...TYPE.tabular,
   },
-  rangeNavigator: {
+  summaryMeta: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: COLORS.textLight,
+    marginTop: 3,
+  },
+  listHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 10,
+  },
+  listHeading: {
+    ...TYPE.headline,
+    color: COLORS.textPrimary,
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  toggleChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  toggleChipActive: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primary,
+  },
+  toggleChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  toggleChipTextActive: {
+    color: COLORS.primaryDark,
+  },
+  sectionsStack: {
+    gap: 16,
+  },
+  dateSectionGroup: {
+    gap: 10,
+  },
+  dateSeparatorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  dateSeparatorLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  dateCalendarIcon: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateSeparatorTitle: {
+    ...TYPE.subhead,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  dateSeparatorMeta: {
+    ...TYPE.caption,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+    ...TYPE.tabular,
+  },
+  ordersStack: {
+    gap: 10,
+  },
+  orderRowCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    gap: 6,
+    ...SHADOWS.sm,
+  },
+  orderRowTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  navArrowBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  navSpacer: {
-    width: 32,
-  },
-  rangeCenterBtn: {
-    flex: 1,
+  orderRowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: COLORS.background,
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
   },
-  rangeLabelText: {
-    fontSize: 13,
+  orderNumberText: {
+    fontFamily: FONTS.display,
+    fontSize: 16,
     fontWeight: '700',
-    color: COLORS.textPrimary,
+    color: COLORS.primaryDark,
+    ...TYPE.tabular,
   },
-  completedOnlyNote: {
-    fontSize: 11,
+  orderCustomerText: {
+    ...TYPE.subhead,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+    flex: 1,
+  },
+  orderItemsText: {
+    ...TYPE.footnote,
+    color: COLORS.textSecondary,
+  },
+  orderRowBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.borderLight,
+  },
+  orderTimeText: {
+    ...TYPE.caption,
     fontWeight: '500',
     color: COLORS.textLight,
-    textAlign: 'center',
+    ...TYPE.tabular,
   },
-  metricsGrid: {
+  orderAmountWrap: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginBottom: 16,
+    alignItems: 'baseline',
+    gap: 5,
   },
-  metricCard: {
-    flex: 1,
-    minWidth: '45%',
+  orderAmountHint: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textLight,
+  },
+  orderAmountText: {
+    ...TYPE.headline,
+    fontWeight: '800',
+    color: COLORS.success,
+    ...TYPE.tabular,
+  },
+  emptyCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
+    borderRadius: 20,
+    padding: 28,
+    alignItems: 'center',
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     ...SHADOWS.sm,
   },
-  metricIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  metricLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-    letterSpacing: 0.2,
-    marginBottom: 4,
-  },
-  metricValue: {
-    fontFamily: FONTS.display,
-    fontSize: 22,
-    fontWeight: '700',
+  emptyTitle: {
+    ...TYPE.headline,
     color: COLORS.textPrimary,
-    fontVariant: ['tabular-nums'],
+    marginTop: 10,
   },
-  metricSub: {
-    fontSize: 11,
-    color: COLORS.textLight,
+  emptySub: {
+    ...TYPE.footnote,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
     marginTop: 4,
   },
-  sectionCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 18,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    ...SHADOWS.sm,
-  },
-  sectionHeader: {
+  modeSwitcher: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
-  },
-  sectionTitle: {
-    fontFamily: FONTS.display,
-    fontSize: 17,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    letterSpacing: -0.2,
-  },
-  sectionSubtitle: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  peakPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    paddingVertical: 4,
-    paddingHorizontal: 9,
-    borderRadius: 10,
-    gap: 4,
-  },
-  peakPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-  },
-  barChartContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    height: 140,
-    paddingTop: 10,
-    paddingHorizontal: 4,
-  },
-  barColumn: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  barValue: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 4,
-  },
-  barTrack: {
-    width: 22,
-    height: 90,
     backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 8,
-    overflow: 'hidden',
-    justifyContent: 'flex-end',
-  },
-  barFill: {
-    width: '100%',
-    borderRadius: 8,
-  },
-  barHour: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: COLORS.textSecondary,
-    marginTop: 6,
-  },
-  ratioBar: {
-    flexDirection: 'row',
-    height: 12,
-    borderRadius: 6,
-    overflow: 'hidden',
-    marginTop: 14,
-    marginBottom: 12,
-    gap: 2,
-  },
-  ratioSegment: {
-    height: '100%',
-  },
-  legendRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 14,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  legendText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
-  },
-  sellersList: {
-    marginTop: 12,
-  },
-  sellerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
-  },
-  rankBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rankText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-  },
-  cakeName: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  cakeCategory: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginTop: 1,
-  },
-  progressBar: {
-    height: 4,
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 2,
-    marginTop: 5,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
-  cakeRevenue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-    fontVariant: ['tabular-nums'],
-  },
-  cakeShare: {
-    fontSize: 10,
-    color: COLORS.textLight,
-    marginTop: 2,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(24, 17, 38, 0.52)',
-    justifyContent: 'flex-end',
-  },
-  modalSheet: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '82%',
-    paddingBottom: Platform.OS === 'ios' ? 24 : 12,
-    ...SHADOWS.lg,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
-  },
-  modalTitle: {
-    fontFamily: FONTS.display,
-    fontSize: 18,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  modalCloseBtn: {
-    width: 32,
-    height: 32,
     borderRadius: 16,
-    backgroundColor: COLORS.surfaceAlt,
+    padding: 4,
+    gap: 4,
+    marginBottom: 16,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 12,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 5,
   },
-  weekHeader: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
+  modeTabActive: {
+    backgroundColor: COLORS.primary,
   },
-  weekDayText: {
-    width: `${100 / 7}%`,
-    textAlign: 'center',
-    fontSize: 11,
+  modeTabText: {
+    ...TYPE.footnote,
     fontWeight: '700',
     color: COLORS.textSecondary,
   },
-  calendarContent: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 18,
+  modeTabTextActive: {
+    color: COLORS.textWhite,
   },
-  monthBlock: {
-    marginBottom: 6,
-  },
-  monthLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
+  pickerSection: {
+    gap: 12,
     marginBottom: 8,
-    paddingHorizontal: 4,
   },
-  daysGrid: {
+  calHeader: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  dayCellWrap: {
-    width: `${100 / 7}%`,
-    height: 42,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
   },
-  dayBtn: {
+  calNavBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dayBtnToday: {
-    borderWidth: 2,
-    borderColor: COLORS.primary,
-  },
-  dayBtnSelected: {
-    backgroundColor: COLORS.primary,
-  },
-  dayText: {
-    fontSize: 13,
-    fontWeight: '600',
+  calHeaderTitle: {
+    ...TYPE.headline,
     color: COLORS.textPrimary,
   },
-  dayTextDisabled: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: COLORS.disabled,
+  quickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  dayTextToday: {
+  quickChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  quickChipText: {
+    ...TYPE.caption,
     color: COLORS.primaryDark,
-    fontWeight: '700',
   },
-  dayTextSelected: {
+  selectedPreviewText: {
+    ...TYPE.caption,
+    color: COLORS.textSecondary,
+  },
+  weekdayRow: {
+    flexDirection: 'row',
+  },
+  weekdayText: {
+    flex: 1,
+    textAlign: 'center',
+    ...TYPE.caption,
+    color: COLORS.textLight,
+  },
+  calWeeksStack: {
+    gap: 4,
+  },
+  calWeekRow: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    paddingVertical: 2,
+  },
+  calWeekRowSelected: {
+    backgroundColor: COLORS.primary,
+  },
+  calDayCell: {
+    flex: 1,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calDayCellSelected: {
+    backgroundColor: COLORS.primary,
+  },
+  calDayToday: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  calDayText: {
+    ...TYPE.subhead,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+    ...TYPE.tabular,
+  },
+  calDayTextSelected: {
     color: COLORS.textWhite,
     fontWeight: '700',
+  },
+  monthGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  monthCell: {
+    width: '23%',
+    flexGrow: 1,
+    minHeight: 44,
+    borderRadius: 14,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthCellSelected: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  monthCellText: {
+    ...TYPE.subhead,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  monthCellTextSelected: {
+    color: COLORS.textWhite,
+  },
+  applyBtn: {
+    minHeight: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  applyBtnText: {
+    ...TYPE.headline,
+    color: COLORS.textWhite,
   },
 });

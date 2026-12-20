@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from bson import ObjectId
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
@@ -32,7 +34,27 @@ def order_id(value):
     return ObjectId(value)
 
 
-def snapshot_items(database, items, *, allow_unavailable=False, existing_items=None):
+def custom_cake(line, qty):
+    name = line.get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        fail(400, "Enter a custom cake name of up to 100 characters.")
+
+    def amount(field, places, label):
+        value = line.get(field)
+        if type(value) not in (int, float) or not 0 < value < 1_000_000_000:
+            fail(400, f"Enter a valid positive {label}.")
+        number = Decimal(str(value)).normalize()
+        if number.as_tuple().exponent < -places:
+            fail(400, f"Use at most {places} decimal places for {label}.")
+        return number
+
+    kg = amount("kg", 3, "weight in kg")
+    amount("price", 2, "price")
+    return {"itemId": ObjectId(), "custom": True, "name": name.strip(), "qty": qty,
+            "variant": f"{kg:f} kg", "price": line["price"]}
+
+
+def snapshot_items(database, items, *, allow_unavailable=False, existing_items=None, allow_custom=False):
     lines = []
     for line in items:
         if not isinstance(line, dict):
@@ -40,12 +62,17 @@ def snapshot_items(database, items, *, allow_unavailable=False, existing_items=N
         qty = line.get("qty", 1)
         if type(qty) is not int or qty < 1:
             fail(400, "Item quantity must be a positive whole number.")
+        if line.get("custom") and not line.get("itemId"):
+            if not allow_custom:
+                fail(400, "Custom cakes can only be added by staff.")
+            lines.append(custom_cake(line, qty))
+            continue
         variant = line.get("variant") or line.get("weight") or ""
         if not isinstance(variant, str):
             fail(400, "Invalid item weight.")
         lines.append((order_id(line.get("itemId")), qty, variant))
 
-    item_ids = {item_id for item_id, _, _ in lines}
+    item_ids = {entry[0] for entry in lines if isinstance(entry, tuple)}
     menu = {entry["_id"]: entry for entry in database.items.find({"_id": {"$in": list(item_ids)}})}
     existing_map = {
         (entry.get("itemId"), entry.get("variant") or ""): entry
@@ -53,11 +80,18 @@ def snapshot_items(database, items, *, allow_unavailable=False, existing_items=N
         if isinstance(entry, dict)
     }
     result = []
-    for item_id, qty, weight in lines:
+    for entry in lines:
+        if isinstance(entry, dict):
+            result.append(entry)
+            continue
+        item_id, qty, weight = entry
         item = menu.get(item_id)
         if not item:
             fallback = existing_map.get((item_id, weight))
             if allow_unavailable and fallback:
+                if fallback.get("custom"):
+                    result.append({**fallback, "qty": qty})
+                    continue
                 result.append({
                     "itemId": item_id,
                     "name": fallback["name"],

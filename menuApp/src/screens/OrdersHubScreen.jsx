@@ -15,12 +15,10 @@ import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { Header } from '../components/Header';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 import { OrdersScreen } from './OrdersScreen';
-import { AnalyticsScreen } from './AnalyticsScreen';
 import { HistoryScreen } from './HistoryScreen';
 
 const ORDER_SEGMENTS = [
   { key: 'orders', label: 'Orders', icon: 'receipt-outline' },
-  { key: 'analytics', label: 'Analytics', icon: 'stats-chart-outline' },
   { key: 'history', label: 'History', icon: 'archive-outline' },
 ];
 
@@ -28,10 +26,21 @@ const SEGMENT_PADDING = 4;
 const INNER_SEGMENT_RADIUS = 16;
 const OUTER_SEGMENT_RADIUS = concentricRadius(INNER_SEGMENT_RADIUS, SEGMENT_PADDING);
 
-export const OrdersHubScreen = () => {
+export const OrdersHubScreen = ({ route, navigation }) => {
   const { stats } = useApp();
   const { reducedMotion } = useAccessibilityPrefs();
-  const [activeSection, setActiveSection] = useState('orders');
+  const [section, setActiveSection] = useState('orders');
+  const activeSection = route.params?.orderId ? 'orders' : section;
+  useEffect(() => {
+    if (!navigation?.addListener) return undefined;
+    const reset = () => setActiveSection('orders');
+    const unsubBlur = navigation.addListener('blur', reset);
+    const unsubTabPress = navigation.addListener('tabPress', reset);
+    return () => {
+      unsubBlur();
+      unsubTabPress();
+    };
+  }, [navigation]);
   const [layouts, setLayouts] = useState({});
 
   const pillX = useSharedValue(0);
@@ -91,7 +100,8 @@ export const OrdersHubScreen = () => {
 
             {ORDER_SEGMENTS.map((seg) => {
               const active = activeSection === seg.key;
-              const showPendingBadge = seg.key === 'orders' && stats.pendingCount > 0;
+              const unfulfilledCakes = stats.unfulfilledCakesCount || 0;
+              const showPendingBadge = seg.key === 'orders' && unfulfilledCakes > 0;
               return (
                 <Pressable
                   key={seg.key}
@@ -123,7 +133,7 @@ export const OrdersHubScreen = () => {
                   </Text>
                   {showPendingBadge && (
                     <View style={styles.pendingPill}>
-                      <Text style={styles.pendingPillText}>{stats.pendingCount}</Text>
+                      <Text style={styles.pendingPillText}>{unfulfilledCakes}</Text>
                     </View>
                   )}
                 </Pressable>
@@ -135,9 +145,7 @@ export const OrdersHubScreen = () => {
 
       <View style={styles.contentWrap}>
         {activeSection === 'orders' ? (
-          <OrdersScreen embedded />
-        ) : activeSection === 'analytics' ? (
-          <AnalyticsScreen embedded />
+          <OrdersScreen embedded openId={route.params?.orderId} navigation={navigation} />
         ) : (
           <HistoryScreen embedded />
         )}

@@ -1,8 +1,8 @@
 // webMenu/src/context/ServerStatusContext.jsx
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { checkServerHealth, registerApiStatusCallbacks } from "../api";
 
-const ServerStatusContext = createContext(null);
+import { ServerStatusContext } from "./useServerStatus";
 
 export const ServerStatusProvider = ({ children }) => {
   const [isConnected, setIsConnected] = useState(null); // null = initial check, true = connected, false = disconnected
@@ -169,12 +169,4 @@ export const ServerStatusProvider = ({ children }) => {
       {children}
     </ServerStatusContext.Provider>
   );
-};
-
-export const useServerStatus = () => {
-  const context = useContext(ServerStatusContext);
-  if (!context) {
-    throw new Error("useServerStatus must be used within a ServerStatusProvider");
-  }
-  return context;
 };

@@ -37,7 +37,7 @@ const formatDisplayDate = (dateStr) => {
 };
 
 export const CheckoutPage = () => {
-  const { cart, cartTotal, cartCount, clearCart, customerDetails, setCustomerDetails } =
+  const { menuItems, cart, cartTotal, cartCount, clearCart, customerDetails, setCustomerDetails } =
     useCart();
   const navigate = useNavigate();
 
@@ -53,6 +53,20 @@ export const CheckoutPage = () => {
   const [isPlacing, setIsPlacing] = useState(false);
   const [validationError, setValidationError] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
+
+  const [choices, setChoices] = useState({});
+  const [warning, setWarning] = useState("");
+  const inventory = line => {
+    const item = menuItems.find(i => i.id === (line.originalItemId || line.id));
+    const weight = line.variant || line.selectedVariant?.weight;
+    const match = weight ? item?.variants.find(v => v.weight === weight) : item;
+    return { live: match?.stock || 0, baking: match?.bakingStock || 0 };
+  };
+  React.useEffect(() => {
+    if (!warning) return;
+    const timer = setTimeout(() => setWarning(""), 4000);
+    return () => clearTimeout(timer);
+  }, [warning]);
 
   const handleNameChange = (val) => {
     setName(val);
@@ -75,9 +89,21 @@ export const CheckoutPage = () => {
     setCustomerDetails((prev) => ({ ...prev, notes: val }));
   };
 
+  const canTakeAway = () => {
+    const unavailable = cart.filter(line => line.quantity > inventory(line).live);
+    if (unavailable.length) {
+      const names = unavailable.map(line => [line.name, line.variant].filter(Boolean).join(" "));
+      setWarning("Not enough live stock for takeaway — " + names.join(", "));
+      return false;
+    }
+    setWarning("");
+    return true;
+  };
+
   const handleModeSelect = (mode) => {
     if (validationError) setValidationError(null);
     if (mode === "now") {
+      if (!canTakeAway()) return;
       setPickupMode("now");
       setSelectedDate("");
       setSelectedTime("");
@@ -109,7 +135,7 @@ export const CheckoutPage = () => {
       return;
     }
     if (!pickupMode) {
-      setValidationError("Choose Today for immediate pickup or Schedule to pick a date and time.");
+      setValidationError("Choose Takeaway or Schedule to pick a date and time.");
       return;
     }
     if (pickupMode === "schedule" && (!selectedDate || !selectedTime)) {
@@ -117,12 +143,13 @@ export const CheckoutPage = () => {
       return;
     }
 
+    if (pickupMode === "now" && !canTakeAway()) return;
     setIsPlacing(true);
     setValidationError(null);
     setErrorMessage(null);
     try {
       const resolvedDate =
-        pickupMode === "now" ? "Today" : formatDisplayDate(selectedDate);
+        pickupMode === "now" ? "Today" : selectedDate;
       const resolvedTime = pickupMode === "now" ? "ASAP" : selectedTime;
 
       const payload = {
@@ -138,6 +165,7 @@ export const CheckoutPage = () => {
           name: i.name,
           variant: i.variant || (i.selectedVariant ? i.selectedVariant.weight : ""),
           qty: i.quantity,
+          useExisting: pickupMode === "now" || ((choices[i.id] ?? !notes.trim()) && Boolean(inventory(i).live + inventory(i).baking)),
           price: i.price,
           addons: [],
         })),
@@ -168,7 +196,7 @@ export const CheckoutPage = () => {
   const pickupActive = pickupMode === "now" || hasScheduledSlot;
   const pickupDisplay =
     pickupMode === "now"
-      ? "Today, as soon as ready"
+      ? "Takeaway"
       : hasScheduledSlot
       ? `${formatDisplayDate(selectedDate)} at ${selectedTime}`
       : "";
@@ -189,6 +217,7 @@ export const CheckoutPage = () => {
       />
 
       <main className="max-w-lg mx-auto px-4 sm:px-6 pt-5 space-y-4">
+        {warning && <div role="alert" className="fixed top-20 inset-x-4 z-50 mx-auto max-w-md rounded-xl bg-red-700 text-white p-4">{warning}</div>}
         {/* Compact Order Summary */}
         {cart.length > 0 ? (
           <div className="bg-white rounded-2xl px-4 py-3 border border-divider flex items-center justify-between gap-3 text-xs">
@@ -328,7 +357,7 @@ export const CheckoutPage = () => {
                         : "bg-surface-alt hover:bg-primary-light text-primary-dark"
                     }`}
                   >
-                    Today
+                    Takeaway
                   </button>
                   <button
                     type="button"
@@ -344,6 +373,18 @@ export const CheckoutPage = () => {
                 </div>
               </div>
 
+              {pickupMode === "schedule" && cart.map(line => {
+                const { live, baking } = inventory(line);
+                const checked = Boolean(live + baking) && (choices[line.id] ?? !notes.trim());
+                const fresh = checked ? Math.max(0, line.quantity - live - baking) : line.quantity;
+                return <label key={line.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+                  <input type="checkbox" disabled={!live && !baking} checked={checked}
+                    onChange={() => setChoices(prev => ({ ...prev, [line.id]: !checked }))} />
+                  <span>Use existing {line.name} {line.variant}
+                    <small className="block">{live} live · {baking} baking{fresh > 0 && (" · Bake " + fresh + " new")}</small>
+                  </span>
+                </label>;
+              })}
               {/* Writing on cake */}
               <label
                 htmlFor="checkout-notes"

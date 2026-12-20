@@ -25,7 +25,8 @@ class KitchenTests(unittest.TestCase):
         app.state.db = self.db
         app.include_router(orders.router)
         app.include_router(kitchen.router)
-        app.dependency_overrides[staff_account] = lambda: {"id": "1", "name": "Chef", "role": "chef"}
+        self.user = {"id": "1", "name": "Chef", "role": "chef"}
+        app.dependency_overrides[staff_account] = lambda: self.user
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         cake = self.db.items.insert_one({"name": "Cake", "price": 100,
@@ -38,7 +39,7 @@ class KitchenTests(unittest.TestCase):
     def create(self, qty=1, mode="scheduled", **extra):
         return self.client.post("/api/orders/manual", json={
             "items": [dict(self.line, qty=qty)], "pickupType": mode,
-            "date": "2027-01-01", "time": "04:30 PM", **extra,
+            "date": "Tomorrow", "time": "04:30 PM", **extra,
         })
 
     def status(self, order, status):
@@ -73,6 +74,8 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(result["status"], "ready")
         self.assertEqual(self.status(order, "delivered").json()["status"], "delivered")
         self.assertEqual(sum(b["sold"][order["_id"]] for b in self.board()["batches"]), 3)
+        self.assertEqual(self.status(order, "ready").status_code, 403)
+        self.user["role"] = "manager"
         self.assertEqual(self.status(order, "ready").status_code, 200)
         self.assertEqual(self.status(order, "cancelled").status_code, 200)
         self.assertEqual(sum(b["available"] for b in self.board()["batches"]), 3)
@@ -97,7 +100,8 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(sum(b["pending"] for b in self.board()["batches"]), 2)
         self.client.put("/api/orders/" + order["_id"], json={"items": [self.line]})
         self.assertEqual(sum(b["pending"] for b in self.board()["batches"]), 1)
-        for stage in ("cooking", "ready", "cooking", "pending", "cancelled", "pending"):
+        self.assertEqual(self.status(order, "cooking").status_code, 409)
+        for stage in ("cancelled", "pending"):
             self.assertEqual(self.status(order, stage).status_code, 200)
         self.assertEqual(self.board()["orders"][0]["status"], "ready")
 
@@ -107,6 +111,37 @@ class KitchenTests(unittest.TestCase):
         import_orders(self.db)
         self.assertEqual(len(self.board()["batches"]), 1)
         self.assertEqual(self.board()["orders"][0]["status"], "ready")
+
+    def test_custom_cake_order(self):
+        cake = {"custom": True, "name": "Rose", "kg": 1.25, "price": 1250, "qty": 2}
+        order = self.create(items=[cake, self.line], requestId="custom").json()
+        self.assertEqual(order["total"], 2700)
+        self.assertEqual(order["_id"], self.create(items=[cake, self.line], requestId="custom").json()["_id"])
+        self.assertEqual(self.db.items.count_documents({}), 1)
+        custom = order["items"][0]
+        self.assertEqual(custom["variant"], "1.25 kg")
+        edited = self.client.put("/api/orders/" + order["_id"], json={"items": [custom]}).json()
+        self.assertEqual(edited["items"], [custom])
+        b = next(b for b in self.board()["batches"] if b["itemId"] == custom["itemId"])
+        self.assertEqual((b["pending"], b["orderId"], b["name"]), (2, order["_id"], "Rose"))
+        self.advance(b, "pending", 2)
+        b = next(row for row in self.board()["batches"] if row["_id"] == b["_id"])
+        self.assertEqual(self.advance(b, "cooking", 2).json()["status"], "ready")
+        self.assertEqual(self.status(order, "delivered").json()["status"], "delivered")
+
+    def test_custom_price_per_cake(self):
+        line = {"custom": True, "name": "Rose", "kg": 0.5, "price": 750.10, "qty": 3}
+        self.assertEqual(self.create(items=[line]).json()["total"], 2250.30)
+
+    def test_custom_cake_validation(self):
+        cake = {"custom": True, "name": "Rose", "kg": 0.5, "price": 750}
+        for change in ({"kg": 0}, {"kg": 0.0001}, {"price": -1}, {"price": 1.123}, {"name": " "}):
+            self.assertEqual(self.create(items=[{**cake, **change}]).status_code, 400)
+        self.assertEqual(self.create(mode="direct", items=[cake]).status_code, 409)
+        response = self.client.post("/api/orders", json={"items": [cake], "date": "Today",
+            "phone": "9876543210", "name": "Customer", "time": "02:00 PM"})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.board()["batches"])
 
     def test_online_retry_and_menu(self):
         from app.controllers.menu import menu_response
@@ -130,6 +165,27 @@ class KitchenTests(unittest.TestCase):
         self.status(first, "cancelled")
         self.assertEqual(stock(), 1)
 
+    def test_takeaway_cannot_use_baking_or_reserved_stock(self):
+        self.stock(1)
+        self.create()
+        self.client.post("/api/kitchen", json=dict(self.line, purpose="display", requestId=uuid4().hex))
+        before = self.board()
+        result = self.client.post("/api/orders", json={
+            "name": "Customer", "phone": "9876543210", "date": "Today", "time": "ASAP", "items": [self.line]})
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.create(mode="direct").status_code, 409)
+        self.assertEqual(self.board(), before)
+
+    def test_per_line_reuse_and_partial_stock(self):
+        self.stock(1)
+        other = str(self.db.items.insert_one({"name": "Tart", "price": 80}).inserted_id)
+        self.client.post("/api/kitchen", json={
+            "itemId": other, "qty": 1, "purpose": "display", "requestId": uuid4().hex})
+        order = self.create(items=[dict(self.line, qty=2, useExisting=True),
+                                   {"itemId": other, "qty": 1, "useExisting": False}]).json()
+        self.assertEqual((order["readyQty"], order["pendingQty"]), (1, 2))
+        self.assertEqual(sum(b["pending"] for b in self.board()["batches"] if not b["orderId"]), 1)
+
     def test_stock_arrives_after_booking(self):
         order = self.create().json()
         self.stock(1)
@@ -141,14 +197,40 @@ class KitchenTests(unittest.TestCase):
         other = str(self.db.items.insert_one({"name": "Tart", "price": 80}).inserted_id)
         order = self.create(items=[self.line, self.line, {"itemId": other, "qty": 1}]).json()
         self.assertEqual(len(self.board()["batches"]), 2)
-        self.status(order, "cooking")
+        for row in self.board()["batches"]:
+            self.assertEqual(self.advance(row, "pending", row["pending"]).status_code, 200)
         result = self.advance(self.board()["batches"][0], "cooking", 1)
         self.assertEqual(result.json()["status"], "cooking")
         self.status(order, "cancelled")
         rows = self.board()["batches"]
         self.assertEqual(sum(b["available"] for b in rows), 1)
-        self.assertEqual(sum(b["cancelled"] for b in rows), 2)
-        self.assertFalse(any(b["pending"] or b["cooking"] or b["reserved"] for b in rows))
+        self.assertEqual(sum(b["cooking"] for b in rows), 2)
+        self.assertFalse(any(b["pending"] or b["reserved"] for b in rows))
+        for b in rows:
+            if b["cooking"]:
+                self.assertIsNone(b["orderId"])
+                self.assertEqual(b["cancelledOrderNo"], order["orderNo"])
+                self.assertEqual(self.advance(b, "cooking", b["cooking"]).status_code, 200)
+        self.assertEqual(sum(b["available"] for b in self.board()["batches"]), 3)
+
+    def test_assign_display_and_cancel(self):
+        source = self.client.post("/api/kitchen", json=dict(
+            self.line, qty=3, purpose="display", requestId=uuid4().hex)).json()
+        self.advance(source, "pending", 2)
+        self.assertEqual(self.create(mode="direct").status_code, 409)
+        fresh = self.create(items=[dict(self.line, useExisting=False)]).json()
+        self.assertEqual(fresh["status"], "pending")
+        self.status(fresh, "cancelled")
+        stopped = next(b for b in self.board()["batches"] if b["orderId"] == fresh["_id"])
+        self.assertEqual(stopped["cancelled"], 1)
+        self.assertTrue(any(e["action"] == "Order cancelled" for e in stopped["history"]))
+        first = self.create(items=[dict(self.line, useExisting=True)], notes="Birthday").json()
+        self.assertEqual(first["status"], "cooking")
+        second = self.create(3).json()
+        self.assertEqual(second["pendingQty"], 2)
+        rows = self.board()["batches"]
+        self.assertEqual(sum(b["cooking"] for b in rows if b["orderId"] == first["_id"]), 1)
+        self.assertEqual(sum(b["cooking"] for b in rows if b["orderId"] == second["_id"]), 1)
 
     def test_interrupted_commit_replayed_once(self):
         self.stock(1)
@@ -170,3 +252,111 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(self.create(mode="direct", items=[dict(self.line, variant="")]).status_code, 409)
         self.assertEqual(self.board()["batches"][0]["available"], 1)
         self.assertFalse(self.board()["orders"])
+
+    def correct(self, b, stage, qty=1, action="revert", **fields):
+        return self.client.patch("/api/kitchen/" + b["_id"] + "/corrections", json={
+            "stage": stage, "revision": b["revision"], "qty": qty, "action": action,
+            "reason": "Correction", **fields,
+        })
+
+    def test_rework_and_delivery_guard(self):
+        o = self.create(2).json()
+        def latest():
+            return self.board()["batches"][0]
+        self.assertEqual(self.status(o, "delivered").status_code, 409)
+        self.advance(latest(), "pending", 2)
+        self.assertEqual(self.correct(latest(), "cooking", 2).json()["status"], "pending")
+        self.advance(latest(), "pending", 2)
+        self.advance(latest(), "cooking", 2)
+        ready = latest()
+        reverted = self.correct(ready, "reserved", orderId=o["_id"]).json()
+        self.assertEqual((reverted["status"], reverted["readyQty"]), ("cooking", 1))
+        self.assertEqual(self.correct(ready, "reserved", orderId=o["_id"]).status_code, 409)
+        self.assertEqual(self.status(o, "delivered").status_code, 409)
+        self.assertEqual(self.advance(latest(), "cooking", 1).json()["status"], "ready")
+        self.status(o, "delivered")
+        self.assertEqual(self.correct(latest(), "reserved", orderId=o["_id"]).status_code, 409)
+
+    def test_partial_display_corrections(self):
+        self.stock(5)
+        o = self.create(2).json()
+        b = self.board()["batches"][0]
+        self.assertEqual(self.correct(b, "available", 4, "remove").status_code, 409)
+        b = self.correct(b, "available", 1, "remove").json()
+        self.assertEqual((b["available"], b["removed"]), (2, 1))
+        b = self.correct(b, "available").json()
+        self.assertEqual((b["available"], b["cooking"]), (1, 1))
+        self.assertEqual(self.correct(b, "reserved", orderId=o["_id"]).json()["status"], "cooking")
+        self.assertEqual(sum(r["cooking"] for r in self.board()["batches"]), 2)
+        self.assertEqual(self.advance(self.board()["batches"][0], "cooking", 1).json()["status"], "ready")
+
+    def test_custom_and_return(self):
+        self.stock(2)
+        self.assertEqual(self.create(notes="Custom design").json()["status"], "pending")
+        self.assertEqual(self.create(notes="Custom design", useStock=True).json()["status"], "ready")
+        sale = self.create(mode="direct").json()
+        url = "/api/orders/" + sale["_id"] + "/status"
+        payload = {"status": "cancelled", "reason": "Returned"}
+        self.assertEqual(self.client.patch(url, json=payload).status_code, 403)
+        self.user["role"] = "admin"
+        self.assertEqual(self.client.patch(url, json=payload).status_code, 200)
+        self.assertEqual(sum(b["available"] for b in self.board()["batches"]), 1)
+
+    def test_switch_to_takeaway_requires_finished_stock(self):
+        order = self.create().json()
+        path = "/api/orders/" + order["_id"]
+        change = {"pickupType": "pickup", "date": "Today", "time": "ASAP"}
+        before = self.board()
+        self.assertEqual(self.client.put(path, json=change).status_code, 409)
+        self.assertEqual(self.board(), before)
+        self.stock(1)
+        updated = self.client.put(path, json=change).json()
+        self.assertEqual((updated["status"], updated["readyQty"]), ("ready", 1))
+
+    def test_reduce_order_keeps_surplus_in_oven(self):
+        order = self.create(3).json()
+        self.advance(self.board()["batches"][0], "pending", 2)
+        result = self.client.put("/api/orders/" + order["_id"], json={"items": [self.line]})
+        self.assertEqual(result.status_code, 200)
+        rows = self.board()["batches"]
+        self.assertEqual(sum(b["cooking"] for b in rows), 2)
+        display = next(b for b in rows if not b["orderId"])
+        self.assertEqual(self.advance(display, "cooking", 1).json()["available"], 1)
+        self.assertEqual(self.board()["orders"][0]["status"], "cooking")
+
+    def test_bad_pickup_slots(self):
+        for date, time in [("2027-02-29", "1:00 PM"), ("2027-01-01", "25:01"), ("oops", "noon"), ("2001-01-01", "11:45 AM")]:
+            with self.subTest(date=date, time=time):
+                self.assertEqual(self.create(date=date, time=time).status_code, 400)
+                payload = dict(name="Customer", phone="9876543210", items=[self.line], date=date, time=time)
+                self.assertEqual(self.client.post("/api/orders", json=payload).status_code, 400)
+        self.assertFalse(self.board()["orders"])
+
+    def test_retry_after_shop_paused_and_item_removed(self):
+        payload = dict(name="Customer", phone="9876543210", items=[self.line],
+                       date="Tomorrow", time="16:00", requestId="same")
+        first = self.client.post("/api/orders", json=payload).json()
+        self.db.shop_settings.insert_one({"_id": "lavino", "isOpen": False})
+        self.db.items.delete_many({})
+        retry = self.client.post("/api/orders", json=payload).json()
+        self.assertEqual(first["_id"], retry["_id"])
+        self.assertNotIn("submission", retry)
+        self.assertNotIn("history", retry)
+        self.assertEqual(self.client.post("/api/orders", json=dict(payload, requestId="new")).status_code, 409)
+        self.assertEqual(len(self.board()["orders"]), 1)
+
+    def test_duplicate_submissions_under_contention(self):
+        self.stock(2)
+        with ThreadPoolExecutor(4) as pool:
+            responses = list(pool.map(lambda _: self.create(mode="direct", requestId="same"), range(4)))
+        self.assertTrue(all(r.status_code == 201 for r in responses))
+        self.assertEqual(len({r.json()["_id"] for r in responses}), 1)
+        self.assertEqual(self.board()["batches"][0]["available"], 1)
+
+    def test_no_partial_sale_when_second_cake_missing(self):
+        self.stock(2)
+        other = str(self.db.items.insert_one({"name": "Tart", "price": 80}).inserted_id)
+        before = self.board()
+        result = self.create(mode="direct", items=[self.line, {"itemId": other, "qty": 1}])
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.board(), before)

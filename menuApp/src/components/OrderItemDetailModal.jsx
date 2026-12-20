@@ -1,5 +1,5 @@
 // src/components/OrderItemDetailModal.jsx
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Modal,
   View,
@@ -14,10 +14,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { resolveMediaUrl } from '../services/api';
 
-export const OrderItemDetailModal = ({
+export const OrderItemDetailModal = (props) => props.visible && props.item
+  ? <OrderItemDetailModalContent key={props.item._id} {...props} />
+  : null;
+
+const OrderItemDetailModalContent = ({
   item,
   visible,
   onClose,
+  stockLimit,
   categories = [],
   cart = [],
   onSetItemQuantity,
@@ -25,18 +30,10 @@ export const OrderItemDetailModal = ({
 }) => {
   const hasVariants = Boolean(item && Array.isArray(item.variants) && item.variants.length > 0);
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
-  const [quantity, setQuantity] = useState(1);
-
-  useEffect(() => {
-    if (!visible || !item) return;
-    setSelectedVariantIndex(0);
-    const initialVariant = Array.isArray(item.variants) && item.variants.length > 0 ? item.variants[0] : null;
-    const initialCartId = initialVariant ? `${item._id}_${initialVariant.weight}` : String(item._id);
-    const existing = cart.find((c) => c.id === initialCartId);
-    setQuantity(existing ? existing.quantity : 1);
-  }, [visible, item, cart]);
-
-  if (!visible || !item) return null;
+  const [quantity, setQuantity] = useState(() => {
+    const id = hasVariants ? `${item._id}_${item.variants[0].weight}` : String(item._id);
+    return cart.find((line) => line.id === id)?.quantity ?? 1;
+  });
 
   const currentVariant = hasVariants ? item.variants[selectedVariantIndex] || item.variants[0] : null;
   const hasSingleOffer = !hasVariants && Boolean(item.offer) && Boolean(item.offerPrice);
@@ -49,7 +46,7 @@ export const OrderItemDetailModal = ({
     ? `${item._id}_${currentVariant.weight}`
     : String(item._id);
   const existingInCart = cart.find((c) => c.id === cartItemId);
-  const maxQty = existingInCart ? Math.max(5, existingInCart.quantity) : 5;
+  const maxQty = stockLimit ? Math.min(5, stockLimit(item._id, currentVariant?.weight || '')) : existingInCart ? Math.max(5, existingInCart.quantity) : 5;
 
   const categoryObj = categories.find((c) => String(c._id) === String(item.categoryId));
   const categoryName = categoryObj ? categoryObj.name : 'Cake Special';

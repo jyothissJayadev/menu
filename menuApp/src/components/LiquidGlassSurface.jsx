@@ -40,7 +40,6 @@ export const LiquidGlassSurface = ({
     // live backdrop blur instead of staying on its flat fallback tint.
     const currentNode = resolvedBlurTarget?.current ?? null;
     if (!isAndroid || !canBlur || !currentNode) {
-      setArmedTarget(null);
       return;
     }
 
@@ -97,10 +96,11 @@ export const LiquidGlassSurface = ({
           borderColor: outerBorderColor,
         },
         elevated && SHADOWS.glass,
+        modalSurface && styles.shrinkable,
         style,
       ]}
     >
-      <View style={[styles.clipWrap, { borderRadius: innerRadius }]}>
+      <View style={[styles.clipWrap, modalSurface && styles.shrinkable, { borderRadius: innerRadius }]}>
         {reduceTransparency ? (
           <View
             pointerEvents="none"
@@ -152,7 +152,7 @@ export const LiquidGlassSurface = ({
           </>
         )}
 
-        <View style={[styles.contentLayer, contentStyle]}>{children}</View>
+        <View style={[styles.contentLayer, modalSurface && styles.shrinkable, contentStyle]}>{children}</View>
       </View>
     </View>
   );
@@ -180,5 +180,8 @@ const styles = StyleSheet.create({
   },
   contentLayer: {
     zIndex: 2,
+  },
+  shrinkable: {
+    flexShrink: 1,
   },
 });

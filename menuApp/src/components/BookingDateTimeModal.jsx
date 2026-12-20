@@ -304,7 +304,11 @@ const DrumWheelColumn = ({ items, value, onChange, label, onScrollLock }) => {
   );
 };
 
-export const BookingDateTimeModal = ({
+export const BookingDateTimeModal = (props) => props.visible
+  ? <BookingDateTimeModalContent key={props.initialDate} {...props} />
+  : null;
+
+const BookingDateTimeModalContent = ({
   visible,
   initialDate = '',
   initialTime = '',
@@ -314,17 +318,8 @@ export const BookingDateTimeModal = ({
   const months = useMemo(() => buildMonths(6), []);
   const [modalStep, setModalStep] = useState('date');
   const [draftDate, setDraftDate] = useState(initialDate || '');
-  const [draftTime, setDraftTime] = useState(initialTime || '04:00 PM');
+  const [draftTime, setDraftTime] = useState(initialTime && !initialTime.includes('ASAP') ? initialTime : '04:00 PM');
   const [wheelLocked, setWheelLocked] = useState(false);
-
-  useEffect(() => {
-    if (visible) {
-      setModalStep('date');
-      setWheelLocked(false);
-      setDraftDate(initialDate || '');
-      setDraftTime(initialTime && !initialTime.includes('ASAP') ? initialTime : '04:00 PM');
-    }
-  }, [visible, initialDate, initialTime]);
 
   const { hour, minute, period } = parseTime(draftTime);
   const updateTime = (h, m, p) => setDraftTime(`${h}:${m} ${p}`);

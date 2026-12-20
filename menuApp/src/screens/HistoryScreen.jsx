@@ -33,6 +33,7 @@ export const HistoryScreen = ({ embedded = false }) => {
   // Filtered past orders
   const filteredPastOrders = useMemo(() => {
     return orders.filter((order) => {
+      if (!['delivered', 'cancelled'].includes(order.status)) return false;
       // Status filter
       if (statusSubFilter === 'delivered' && order.status !== 'delivered') return false;
       if (statusSubFilter === 'cancelled' && order.status !== 'cancelled') return false;
@@ -47,7 +48,7 @@ export const HistoryScreen = ({ embedded = false }) => {
         );
       }
       return true;
-    });
+    }).sort((a, b) => Date.parse(b.updatedAt || b.startTime) - Date.parse(a.updatedAt || a.startTime));
   }, [orders, statusSubFilter, searchQuery]);
 
   // Group orders strictly by date for section separation
@@ -55,7 +56,7 @@ export const HistoryScreen = ({ embedded = false }) => {
     const groupsMap = {};
 
     filteredPastOrders.forEach((order) => {
-      const orderDateObj = new Date(order.startTime);
+      const orderDateObj = new Date(order.updatedAt || order.startTime);
       const today = new Date();
       const yesterday = new Date();
       yesterday.setDate(today.getDate() - 1);
@@ -145,7 +146,7 @@ export const HistoryScreen = ({ embedded = false }) => {
           <Text
             style={[styles.segmentText, activeSegment === 'orders' && styles.segmentTextActive]}
           >
-            Order Archives ({orders.length})
+            Past Orders ({orders.length})
           </Text>
         </TouchableOpacity>
 
@@ -162,7 +163,7 @@ export const HistoryScreen = ({ embedded = false }) => {
           <Text
             style={[styles.segmentText, activeSegment === 'customers' && styles.segmentTextActive]}
           >
-            Customer Data ({customers.length})
+            Customers ({customers.length})
           </Text>
         </TouchableOpacity>
       </View>
@@ -210,7 +211,7 @@ export const HistoryScreen = ({ embedded = false }) => {
                     statusSubFilter === st && styles.filterPillTextActive,
                   ]}
                 >
-                  {st === 'all' ? 'All Completed / Records' : st.toUpperCase()}
+                  {st === 'all' ? 'All' : COLORS.status[st]?.label || st}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -283,7 +284,7 @@ export const HistoryScreen = ({ embedded = false }) => {
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
                 <Ionicons name="file-tray-outline" size={44} color={COLORS.textLight} />
-                <Text style={styles.emptyTitle}>No Archives Found</Text>
+                <Text style={styles.emptyTitle}>No Past Orders</Text>
                 <Text style={styles.emptySubtitle}>No past orders match your search criteria.</Text>
               </View>
             }
@@ -363,6 +364,7 @@ export const HistoryScreen = ({ embedded = false }) => {
         order={orders.find((order) => order._id === selectedOrder?._id) || selectedOrder}
         visible={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
+        receipt
       />
       </BlurTargetView>
     </Wrapper>

@@ -165,8 +165,8 @@ export const AppProvider = ({ children, signOut }) => {
   };
 
   const STATUS_TOASTS = {
-    pending: 'Order moved to Pending',
-    cooking: 'Order moved to Cooking',
+    pending: 'Order is back on the To Make list',
+    cooking: 'Order moved to Making',
     ready: 'Order marked as Ready',
     delivered: 'Order marked as Delivered',
     cancelled: 'Order cancelled',
@@ -191,11 +191,17 @@ export const AppProvider = ({ children, signOut }) => {
     if (!order) return;
     const previous = { ready: 'cooking', delivered: 'ready' };
     const target = previous[order.status] || 'pending';
+    const labels = {
+      pending: 'To Make',
+      cooking: 'Making',
+      ready: 'Ready',
+      delivered: 'Delivered',
+    };
     return updateOrderStatus(
       orderId,
       target,
       undefined,
-      `Order reverted to ${target.charAt(0).toUpperCase() + target.slice(1)}`
+      `Order reverted to ${labels[target] || target}`
     );
   };
 
@@ -265,10 +271,21 @@ export const AppProvider = ({ children, signOut }) => {
     );
     const total = completedToday.reduce((sum, order) => sum + (order.total || 0), 0);
     const durations = completedToday.filter((order) => order.durationMinutes > 0).map((order) => order.durationMinutes);
+    const unfulfilledCakesCount = orders
+      .filter((order) => !['delivered', 'cancelled'].includes(order.status))
+      .reduce(
+        (sum, order) =>
+          sum +
+          (Array.isArray(order.items)
+            ? order.items.reduce((itemSum, item) => itemSum + (Number(item.qty) || 0), 0)
+            : 0),
+        0
+      );
     return {
       todayRevenue: total,
       totalOrdersToday: completedToday.length,
       pendingCount: orders.filter((order) => order.status === 'pending').length,
+      unfulfilledCakesCount,
       cookingCount: orders.filter((order) => ['cooking', 'preparing'].includes(order.status)).length,
       completedCount: orders.filter((order) => ['ready', 'completed', 'served'].includes(order.status)).length,
       deliveredCount: orders.filter((order) => order.status === 'delivered').length,

@@ -110,16 +110,27 @@ served orders become Ready, preparing becomes Cooking, and delivered orders
 remain Delivered. The import is recorded separately from staff activity.
 The old Kitchen screen's sample quantities are excluded.
 
-Use **Kitchen → + Request → Display Stock** to prepare inventory. Choose
-a cake and weight, then move quantities through Pending and Cooking.
-Only finished display cakes are available for Direct Take. The menu's online
-ordering switch remains independent so cakes can still be made to order.
+**Orders** shows all unfulfilled orders by creation date, newest first. Use **View in Kitchen** for preparation and **Slide
+to Deliver** once the entire order is ready. Direct Take sells available
+stock immediately. Managers and admins can reverse a delivery or confirm a
+physical walk-in return from order history.
 
-Scheduled orders can reserve matching stock, oldest batch first. Web orders
-reserve automatically. Any shortage creates a linked request. Use **Customer
-Order** in Kitchen to schedule some or all of that request. In Orders, a
-staff member can also edit a scheduled order to reserve newly available
-stock for quantities that have yet to enter Cooking.
+**Kitchen → Baking** lists orders and display requests by completion deadline
+in India time. Scheduled orders default to a 30-minute buffer. Adjust it in
+the staff order form or set a batch deadline with **+ Request → Customer
+Order**. Choose a quantity and slide to start, then slide to complete.
+Use **+ Request → Display Stock** for unreserved cakes.
+
+**Live** separates reserved and available chiller stock. Only available
+quantities are offered for sale. Matching cakes are reserved automatically
+unless the order has cake writing or notes. Staff can explicitly opt in to
+using stock for a custom booking. Shortages create linked baking requests.
+
+**History** groups completions by production date. Open a cake to inspect
+its activity. Revert a start from Baking or a completion from Live. Record
+expired or damaged quantities from available stock. Corrections require a
+reason and go to `PATCH /api/kitchen/{id}/corrections`. Ship the backend and
+staff app together because older Orders sliders cannot advance production.
 
 The staff app polls authenticated `GET /api/kitchen?since=<revision>`.
 The backend stores orders, kitchen batches and a recoverable pending commit
@@ -130,7 +141,7 @@ batch revision with each quantity change.
 Run the workflow and concurrency tests against a local test MongoDB instance
 from `backend/` with
 `STAFF_TEST_PORT=27017 .venv/bin/python -m unittest discover -s tests`.
-The tests use temporary databases.
+The tests use temporary databases. Run `node --test menuApp/tests/*.mjs` from the repository root for the board and date tests.
 
 ### Local demo
 

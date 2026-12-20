@@ -18,7 +18,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -61,13 +61,18 @@ export const LiquidFilterSheet = ({
   const { reducedMotion } = useAccessibilityPrefs();
   const sheetHeight = Math.round(windowHeight * maxHeightRatio);
 
-  const [mounted, setMounted] = useState(visible);
+  const [closing, setClosing] = useState(false);
+  const [previousVisible, setPreviousVisible] = useState(visible);
+  if (previousVisible !== visible) {
+    setPreviousVisible(visible);
+    setClosing(!visible && !reducedMotion);
+  }
+  const mounted = visible || (closing && !reducedMotion);
   const wasVisibleRef = useRef(visible);
   const translateY = useSharedValue(visible ? 0 : sheetHeight);
   const contextY = useSharedValue(0);
 
   const finishClose = useCallback(() => {
-    setMounted(false);
     onClose?.();
   }, [onClose]);
 
@@ -100,7 +105,6 @@ export const LiquidFilterSheet = ({
     wasVisibleRef.current = visible;
 
     if (visible && !wasVisible) {
-      setMounted(true);
       if (reducedMotion) {
         translateY.set(0);
       } else {
@@ -116,7 +120,6 @@ export const LiquidFilterSheet = ({
     } else if (!visible && wasVisible) {
       if (reducedMotion) {
         translateY.set(sheetHeight);
-        setMounted(false);
       } else {
         translateY.set(
           withTiming(
@@ -124,7 +127,7 @@ export const LiquidFilterSheet = ({
             { duration: 220, reduceMotion: ReduceMotion.System },
             (finished) => {
               if (finished) {
-                scheduleOnRN(setMounted, false);
+                scheduleOnRN(setClosing, false);
               }
             }
           )
@@ -200,7 +203,7 @@ export const LiquidFilterSheet = ({
       statusBarTranslucent
       onRequestClose={dismissAnimated}
     >
-      <View style={styles.root}>
+      <GestureHandlerRootView style={styles.root}>
         <Animated.View style={[styles.backdrop, backdropAnimatedStyle]}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -260,7 +263,7 @@ export const LiquidFilterSheet = ({
             {footer ? <View style={styles.footer}>{footer}</View> : null}
           </LiquidGlassSurface>
         </Animated.View>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 };
@@ -281,6 +284,8 @@ const styles = StyleSheet.create({
   },
   glassOuter: {
     width: '100%',
+    maxHeight: '100%',
+    flexShrink: 1,
   },
   dragZone: {
     paddingTop: 10,
@@ -331,6 +336,7 @@ const styles = StyleSheet.create({
   body: {
     paddingHorizontal: 16,
     paddingTop: 14,
+    flexShrink: 1,
   },
   footer: {
     paddingHorizontal: 16,

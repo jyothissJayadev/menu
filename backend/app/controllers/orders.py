@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
@@ -6,7 +7,7 @@ from fastapi import Depends
 from bson import ObjectId
 from pymongo import ReturnDocument
 from ..middleware.auth import staff_account
-from ..services.production import atomic, checkpoint, reconcile, demand
+from ..services.production import atomic, checkpoint, reconcile, demand, key
 
 from ..common import fail, now, oid, response, text_value
 from ..middleware.request_body import read_body
@@ -26,8 +27,6 @@ def formatted_phone(value):
 
 
 def create_order(body=Depends(read_body), database=Depends(db)):
-    if not shop_status(database)["isOpen"]:
-        fail(409, "Lavino is currently paused for online orders.")
     name = body.get("name")
     if not isinstance(name, str) or not name.strip():
         fail(400, "Customer name is required")
@@ -49,52 +48,93 @@ def create_manual_order(body=Depends(read_body), database=Depends(db), user=Depe
 
 
 def validate_pickup(mode, values):
-    if mode == "scheduled" and (
-        any(not isinstance(values.get(k), str) or not values[k].strip() for k in ("date", "time"))
-        or values["time"].strip().upper() == "ASAP"
-    ):
+    if mode == "direct":
+        return
+    date = values.get("date", "Today" if mode == "pickup" else "")
+    time = values.get("time", "ASAP" if mode == "pickup" else "")
+    if not isinstance(date, str) or not isinstance(time, str):
         fail(400, "Choose a pickup date and time.")
+    date, time = date.strip(), time.strip().upper()
+    if mode == "pickup" and time == "ASAP" and date.lower() == "today":
+        return
+    local = now().astimezone(timezone(timedelta(hours=5, minutes=30)))
+    try:
+        if date.lower() in ("today", "tomorrow"):
+            day = local.date() + timedelta(days=int(date.lower() == "tomorrow"))
+        else:
+            day = datetime.strptime(date, "%Y-%m-%d").date()
+            if day.isoformat() != date:
+                raise ValueError
+        if not re.fullmatch(r"[0-9]{1,2}:[0-9]{2}(?: *(?:AM|PM))?", time):
+            raise ValueError
+        fmt = "%I:%M%p" if time.endswith(("AM", "PM")) else "%H:%M"
+        slot = datetime.strptime(time.replace(" ", ""), fmt).time()
+    except ValueError:
+        fail(400, "Choose a valid pickup date and time.")
+    if datetime.combine(day, slot, tzinfo=local.tzinfo) <= local:
+        fail(400, "Choose a future pickup date and time.")
+
+
+FINISH_BEFORE_PICKUP = 30
 
 
 def save_order(body, database, staff=False):
     if not isinstance(body.get("items"), list) or not body["items"]:
         fail(400, "No items provided in order")
-    items = snapshot_items(database, body["items"], allow_unavailable=staff)
-    order_number = next_number(database)
+    user = staff or {"id": None, "name": "Online customer"}
+    token = body.get("requestId")
+    if token is not None:
+        if not isinstance(token, str) or not 1 <= len(token) <= 128:
+            fail(400, "Invalid order request identifier.")
+        # A retry can arrive after closing time, a menu change or the pickup slot.
+        raw = json.dumps([user["id"], body], sort_keys=True)
+        submission = hashlib.sha256(raw.encode()).hexdigest()
+        checkpoint(database)
+        projection = None if staff else {"history": 0, "submission": 0}
+        duplicate = database.orders.find_one({"submission": submission}, projection)
+        if duplicate:
+            return response(duplicate, 201)
+    if not staff and not shop_status(database)["isOpen"]:
+        fail(409, "Lavino is currently paused for online orders.")
+    items = snapshot_items(database, body["items"], allow_unavailable=staff, allow_custom=bool(staff))
     mode = body.get("pickupType", "pickup") if staff else "pickup"
     if mode not in ("direct", "scheduled", "pickup"):
         fail(400, "Invalid pickup type.")
     validate_pickup(mode, body)
-    user = staff or {"id": None, "name": "Online customer"}
+    if mode == "pickup" and body.get("time", "ASAP").strip().upper() == "ASAP":
+        body = {**body, "time": "ASAP"}
+    order_number = next_number(database)
     template = {
         "_id": ObjectId(), "createdAt": now(), "pickupType": mode,
         "orderNumber": order_number, "orderNo": f"ORD-{order_number}",
-        "items": items, "total": sum(item["price"] * item["qty"] for item in items),
+        "items": items, "total": round(sum(item["price"] * item["qty"] for item in items), 2),
         "table": text_value(body.get("table") or "Takeaway"),
         "name": text_value(body.get("name", "Guest") or "Customer"),
         "phone": formatted_phone(body.get("phone")),
         "date": text_value(body.get("date") or "Today"),
         "time": text_value(body.get("time") or "ASAP"),
         "notes": text_value(body.get("notes") or ""),
+        "bufferMinutes": FINISH_BEFORE_PICKUP,
         "status": "pending", "startTime": now(),
     }
-    token = body.get("requestId")
-    if token is not None:
-        if not isinstance(token, str) or not 1 <= len(token) <= 128:
-            fail(400, "Invalid order request identifier.")
-        # Bind retries to the submitting actor and original order contents.
-        raw = json.dumps([user["id"], body], sort_keys=True)
-        template["submission"] = hashlib.sha256(raw.encode()).hexdigest()
+    if token:
+        template["submission"] = submission
     if mode == "direct":
         template.update(date="Today", time="ASAP")
+    # Cake writing or a custom design defaults to a fresh bake.
+    use_stock = not template["notes"].strip()
+    if staff and type(body.get("useStock")) is bool:
+        use_stock = body["useStock"]
+
     def create():
         if token:
             duplicate = database.orders.find_one({"submission": template["submission"]})
             if duplicate:
                 return duplicate, []
         return reconcile(database, template.copy(), user, "Created",
-                         use_stock=not staff or body.get("useStock") is not False,
-                         initial=template)
+                         use_stock=use_stock, initial=template,
+                         choices={key(i): raw["useExisting"] for i, raw in zip(items, body["items"])
+                                  if isinstance(raw.get("useExisting"), bool)})
     saved = atomic(database, create)
     if not staff:
         saved.pop("history", None)
@@ -159,11 +199,11 @@ def edit(orderId, body, database, user):
         items = snapshot_items(
             database,
             body["items"],
-            allow_unavailable=True,
+            allow_unavailable=True, allow_custom=bool(user),
             existing_items=existing.get("items"),
         )
         updates["items"] = items
-        updates["total"] = sum(item["price"] * item["qty"] for item in items)
+        updates["total"] = round(sum(item["price"] * item["qty"] for item in items), 2)
 
     if "pickupType" in body:
         if body["pickupType"] not in ("direct", "scheduled", "pickup"):
@@ -177,13 +217,20 @@ def edit(orderId, body, database, user):
     if user:
         if existing.get("status") == "delivered" and demand(existing["items"]) != demand(updates.get("items", existing["items"])):
             fail(409, "Revert delivery before changing cakes.")
-        validate_pickup(updates.get("pickupType", existing.get("pickupType")), {**existing, **updates})
+        if any(k in updates and updates[k] != existing.get(k) for k in ("pickupType", "date", "time")):
+            validate_pickup(updates.get("pickupType", existing.get("pickupType", "pickup")), {**existing, **updates})
+            if updates.get("time", "").upper() == "ASAP":
+                updates["time"] = "ASAP"
+        updates["bufferMinutes"] = FINISH_BEFORE_PICKUP
         existing.update(updates)
         existing.pop("customerName", None)
         if existing["status"] in ("completed", "served"):
             existing["status"] = "ready"
         return reconcile(database, existing, user, "Edited", changes=updates,
-                         use_stock=body.get("useStock") is True)
+                         use_stock=body.get("useStock") is True,
+                         choices={key(i): raw["useExisting"] for i, raw in zip(
+                             updates.get("items", []), body.get("items", []))
+                                  if isinstance(raw.get("useExisting"), bool)})
 
     order = database.orders.find_one_and_update(
         query,
@@ -203,10 +250,11 @@ def order_status(orderId: str, body=Depends(read_body), database=Depends(db), us
         fail(400, "Invalid status.")
     target = aliases.get(requested, requested)
     transitions = {
-        "pending": ("cooking", "cancelled"),
-        "cooking": ("pending", "ready", "cancelled"),
-        "ready": ("cooking", "delivered", "cancelled"),
-        "delivered": ("ready",), "cancelled": ("pending",),
+        "pending": ("cancelled",),
+        "cooking": ("cancelled",),
+        "ready": ("delivered", "cancelled"),
+        "delivered": ("ready", "cancelled"),
+        "cancelled": ("pending",),
     }
 
     def change():
@@ -214,12 +262,20 @@ def order_status(orderId: str, body=Depends(read_body), database=Depends(db), us
         if not order:
             fail(404, "Order not found")
         status = order["status"] = aliases.get(order["status"], order["status"])
-        if status == target and not (status == "cooking" and order.get("pendingQty")):
+        if status == target:
             return order, []
         if target not in transitions.get(status, ()):
             fail(409, "Refresh the order and choose its next stage.")
+        if status == "cancelled" and order.get("pickupType") == "direct":
+            fail(409, "Create a new sale for returned stock.")
+        if status == "delivered":
+            if user.get("role") not in ("admin", "manager"):
+                fail(403, "Only an owner or manager can reverse delivery.")
+            if target == "cancelled" and (order.get("pickupType") != "direct" or not body.get("reason")):
+                fail(409, "Only returned takeaway sales can go directly back to stock.")
         if target == "cancelled":
             order["cancelReason"] = text_value(body.get("reason") or "Cancelled by shop")
         return reconcile(database, order, user, "Status changed", target,
+                         use_stock=not order.get("notes", "").strip(),
                          reason=order.get("cancelReason"))
     return response(atomic(database, change))

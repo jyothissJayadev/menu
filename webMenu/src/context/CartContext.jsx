@@ -92,6 +92,7 @@ export const CartProvider = ({ children }) => {
                 image: gallery[0] || "",
                 previewImageUrls: gallery,
                 stock: i.stock,
+                bakingStock: i.bakingStock,
                 isBestseller: hasOffer,
                 variants,
               };

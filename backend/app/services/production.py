@@ -79,7 +79,7 @@ def demand(items):
     return counts
 
 
-def move(b, source, target, qty, user, order=None):
+def move(b, source, target, qty, user, order=None, **details):
     if type(qty) is not int or qty <= 0:
         fail(400, "Choose a positive whole quantity.")
     for stage, delta in [(source, -qty), (target, qty)]:
@@ -94,7 +94,7 @@ def move(b, source, target, qty, user, order=None):
         if not bucket[field] and bucket is not b:
             del bucket[field]
     b["history"].append(event(user, f"{source} → {target}", qty=qty,
-                              orderNo=order and order["orderNo"]))
+                              orderNo=order and order["orderNo"], **details))
 
 
 def save(order, batches, user, action, **details):
@@ -107,12 +107,20 @@ def schedule(order):
     return f'{order.get("date", "")} {order.get("time", "")}'.strip()
 
 
-def reconcile(db, order, user, action, target=None, use_stock=True, **details):
+def reconcile(db, order, user, action, target=None, use_stock=True, choices=None, **details):
     """Keep existing allocations and work in progress when editing quantities."""
     oid = order["_id"]
     ref = str(oid)
     previous = order["status"]
     direct = order.get("pickupType") == "direct"
+    takeaway = direct or (order.get("pickupType") == "pickup" and order.get("time") == "ASAP")
+
+    def reuse(line):
+        return takeaway or (choices or {}).get(key(line), use_stock)
+
+    if takeaway and action in ("Created", "Edited") and any(i.get("custom") for i in order["items"]):
+        fail(409, "Choose scheduled pickup for custom cakes.")
+
     reopening = previous == "cancelled" and target == "pending"
     cancelled = target == "cancelled" or (previous == "cancelled" and not reopening)
     required = Counter() if cancelled else demand(order["items"])
@@ -127,6 +135,21 @@ def reconcile(db, order, user, action, target=None, use_stock=True, **details):
             move(b, src, dst, n, user, order)
             changed[b["_id"]] = b
 
+    if target == "cancelled" and previous != "delivered":
+        for b in batches:
+            qty = b["reserved"].get(ref, 0)
+            if b["orderId"] == oid:
+                qty += b["pending"] + b["cooking"]
+            if qty:
+                b["history"].append(event(user, "Order cancelled", qty=qty, orderId=oid,
+                                          orderNo=order["orderNo"], reason=order.get("cancelReason")))
+                changed[b["_id"]] = b
+            if b["orderId"] == oid and b["cooking"]:
+                # Finish started cakes for display, without keeping the cancelled reservation.
+                transfer(b, "pending", "cancelled", b["pending"])
+                b.update(orderId=None, orderNo=None, cancelledOrderNo=order["orderNo"])
+                b.pop("pickup", None)
+
     # Retain finished cakes first, then cooking, then pending.
     for stage in ("sold", "reserved", "cooking", "pending"):
         for b in batches:
@@ -140,33 +163,78 @@ def reconcile(db, order, user, action, target=None, use_stock=True, **details):
                 continue
             k = key(b)
             keep = min(required[k], qty)
-            if direct and stage in ("pending", "cooking"):
+            if takeaway and action == "Edited" and stage in ("pending", "cooking"):
                 keep = 0
             required[k] -= keep
             if stage in ("sold", "reserved"):
                 transfer(b, stage, "available", qty - keep)
             else:
-                transfer(b, stage, "cancelled", qty - keep)
+                if stage == "cooking" and qty > keep:
+                    # Reducing a booking cannot remove cakes already in the oven.
+                    surplus = qty - keep
+                    display = batch(b, surplus, user)
+                    move(display, "pending", "cooking", surplus, user, sourceBatch=b["_id"])
+                    b["cooking"] -= surplus
+                    b["quantity"] -= surplus
+                    b["history"].append(event(user, "Split for display", qty=surplus,
+                                               batchId=display["_id"]))
+                    changed[b["_id"]] = b
+                    changed[display["_id"]] = display
+                else:
+                    transfer(b, stage, "cancelled", qty - keep)
                 if keep and b.get("pickup") != schedule(order):
                     b["pickup"] = schedule(order)
                     b["history"].append(event(user, "Pickup changed", due=b["pickup"]))
                     changed[b["_id"]] = b
-    if (use_stock or direct) and any(required.values()):
+    if any(required.values()):
         known = {b["_id"]: b for b in batches}
         for stock in db.kitchen.find({"available": {"$gt": 0}, "itemId": {
                 "$in": [i["itemId"] for i in order["items"]]}}).sort("_id", 1):
             b = known.get(stock["_id"], stock)
+            if not reuse(b):
+                continue
             n = min(required[key(b)], b["available"])
             if n:
                 transfer(b, "available", "reserved", n)
                 required[key(b)] -= n
                 if b is stock:
                     batches.append(b)
+    if not takeaway and (action == "Created" or reopening) and any(required.values()):
+        candidates = db.kitchen.find({
+            "itemId": {"$in": [i["itemId"] for i in order["items"]]}, "orderId": None,
+            "$or": [{"cooking": {"$gt": 0}}, {"pending": {"$gt": 0}}],
+        }).sort("_id", 1)
+        work = [changed.get(row["_id"], row) for row in candidates]
+        for stage in ("cooking", "pending"):
+            for source in work:
+                k = key(source)
+                n = min(required[k], source[stage])
+                if not n or not reuse(source):
+                    continue
+                required[k] -= n
+                if n == source["quantity"]:
+                    b = source
+                    b.update(orderId=oid, orderNo=order["orderNo"], due=None)
+                    b.pop("cancelledOrderNo", None)
+                else:
+                    b = batch(source, n, user, order)
+                    source[stage] -= n
+                    source["quantity"] -= n
+                    source["history"].append(event(user, "Split for order", qty=n, stage=stage,
+                                                   orderNo=order["orderNo"], batchId=b["_id"]))
+                    changed[source["_id"]] = source
+                    if stage == "cooking":
+                        move(b, "pending", "cooking", n, user, order, sourceBatch=source["_id"])
+                b["pickup"] = schedule(order)
+                b["history"].append(event(user, "Assigned to order", qty=n, orderNo=order["orderNo"]))
+                batches.append(b)
+                changed[b["_id"]] = b
+
     # Staff may allocate stock that arrived after scheduling. Only replace
     # pending demand, never work already in the oven.
     if action == "Edited" and use_stock and not direct and not cancelled:
         for work in list(batches):
-            if work["orderId"] != oid or not work["pending"]:
+            if work["orderId"] != oid or not work["pending"] or not reuse(work):
                 continue
             known = {b["_id"]: b for b in batches}
             for stock in db.kitchen.find({"available": {"$gt": 0}, "itemId": work["itemId"],
@@ -183,7 +251,7 @@ def reconcile(db, order, user, action, target=None, use_stock=True, **details):
     for line in order["items"]:
         n = required.pop(key(line), 0)
         if n:
-            if direct:
+            if takeaway:
                 fail(409, f'Insufficient stock for {line["name"]}. Choose scheduled pickup.')
             b = batch(line, n, user, order)
             b["pickup"] = schedule(order)
@@ -192,38 +260,35 @@ def reconcile(db, order, user, action, target=None, use_stock=True, **details):
 
     linked = [b for b in batches if b["orderId"] == oid]
     if "batchId" in details:
-        b = next((row for row in linked if row["_id"] == details["batchId"]), None)
+        b = next((row for row in batches if row["_id"] == details["batchId"]), None)
         if not b or b["revision"] != details["version"]:
             fail(409, "Batch changed. Refresh and try again.")
         src = details["stage"]
-        transfer(b, src, "cooking" if src == "pending" else "reserved", details["qty"])
-    if target == "pending" and previous == "cooking":
-        for b in linked:
-            transfer(b, "cooking", "pending", b["cooking"])
-    if target == "cooking":
-        if previous == "ready":
-            # Undo completion only for cakes made for this order.
-            for b in linked:
-                transfer(b, "reserved", "cooking", b["reserved"].get(ref, 0))
-            if not any(b["cooking"] for b in linked):
-                fail(409, "This order was filled from prepared stock.")
+        dst = details["destination"]
+        if src == "reserved" and b["orderId"] != oid:
+            # Rework only this reservation, never the other cakes in a display batch.
+            replacement = batch(b, details["qty"], user, order)
+            replacement["pickup"] = schedule(order)
+            move(b, src, "cancelled", details["qty"], user, order,
+                 reason=details["reason"], completion=details.get("completion"), reworkId=replacement["_id"])
+            move(replacement, "pending", "cooking", details["qty"], user, order,
+                 reason=details["reason"], sourceBatch=b["_id"])
+            linked.append(replacement)
+            changed[replacement["_id"]] = replacement
         else:
-            for b in linked:
-                transfer(b, "pending", "cooking", b["pending"])
-    if target == "ready" and previous == "cooking":
-        for b in linked:
-            if b["pending"]:
-                fail(409, "Start the remaining quantities in Kitchen first.")
-            transfer(b, "cooking", "reserved", b["cooking"])
+            move(b, src, dst, details["qty"], user, order, reason=details.get("reason"),
+                 completion=details.get("completion"))
+        changed[b["_id"]] = b
 
     status = "ready"
     if any(b["cooking"] for b in linked):
         status = "cooking"
     elif any(b["pending"] for b in linked):
-        status = "cooking" if previous == "cooking" and target != "pending" else "pending"
+        status = "cooking" if any(b["reserved"].get(ref) for b in linked) else "pending"
+    direct_sale = direct and action in ("Created", "Edited")
     if cancelled:
         status = "cancelled"
-    elif target == "delivered" or (not target and (previous == "delivered" or direct)):
+    elif target == "delivered" or (not target and (previous == "delivered" or direct_sale)):
         if status != "ready":
             fail(409, "Prepare all cakes before delivery.")
         for b in batches:
@@ -234,6 +299,7 @@ def reconcile(db, order, user, action, target=None, use_stock=True, **details):
             transfer(b, "sold", "reserved", b["sold"].get(ref, 0))
     order["status"] = status
     order["pendingQty"] = sum(b["pending"] for b in linked)
+    order["readyQty"] = sum(b["reserved"].get(ref, 0) + b["sold"].get(ref, 0) for b in batches)
     order["canUndoPreparation"] = any(b["reserved"].get(ref) for b in linked)
     if status != "cancelled":
         order.pop("cancelReason", None)

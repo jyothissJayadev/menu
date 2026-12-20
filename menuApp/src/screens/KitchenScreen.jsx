@@ -1,7 +1,10 @@
+import { ActivityTable } from '../components/ActivityTable';
+import { SlideToConfirm } from '../components/SlideToConfirm';
+import { kitchenActivity, finishBeforePickup, productionBoard, immediateToday, sectionsFor, timeLabel, remaining, pickupAt } from '../productionBoard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -14,86 +17,289 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 import { BlurTargetView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SHADOWS, TYPE } from '../theme/colors';
+import { COLORS, concentricRadius, SHADOWS, TYPE } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { useToast } from '../context/ToastContext';
 import { useScreenBlurTarget } from '../context/BlurTargetContext';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { Header } from '../components/Header';
 import { BookingDateTimeModal } from '../components/BookingDateTimeModal';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
+import { LiquidFilterSheet } from '../components/LiquidFilterSheet';
 import { PressableScale } from '../components/PressableScale';
 import { resolveMediaUrl, saveBatch } from '../services/api';
 
-const stages = ['pending', 'cooking', 'stock', 'history'];
-const STAGE_TITLES = {
-  pending: 'To Make',
-  cooking: 'Preparing',
-  stock: 'Ready',
-  history: 'History',
+const filters = {
+  baking: ['All', 'Orders', 'Display'],
+  live: ['All', 'Available', 'Orders'],
+  history: ['All', 'Orders', 'Display', 'Reverted'],
 };
-const title = value => STAGE_TITLES[value] || (value[0].toUpperCase() + value.slice(1));
+function matchesStageFilter(row, stageName, option) {
+  if (option === 'All') return true;
+  if (option === 'Orders') {
+    return stageName === 'live' ? row.stage === 'reserved' : Boolean(row.batch.orderId || row.cancelled);
+  }
+  if (option === 'Display') return !row.batch.orderId && !row.cancelled;
+  if (option === 'Reverted') return Boolean(row.reverted);
+  if (option === 'Available') return row.stage === 'available';
+  if (option === 'Reserved') return row.stage === 'reserved';
+  return true;
+}
+const KITCHEN_SEGMENTS = [
+  { key: 'live', label: 'Ready', icon: 'snow-outline' },
+  { key: 'baking', label: 'Making', icon: 'flame-outline' },
+  { key: 'history', label: 'History', icon: 'archive-outline' },
+];
+const SEGMENT_PADDING = 4;
+const INNER_SEGMENT_RADIUS = 16;
+const OUTER_SEGMENT_RADIUS = concentricRadius(INNER_SEGMENT_RADIUS, SEGMENT_PADDING);
 const label = b => [b.name, b.variant].filter(Boolean).join(' · ');
-const count = (b, stage) => {
-  if (stage === 'history') return 1;
-  if (typeof b[stage] === 'number') return b[stage];
-  const stock = stage === 'stock';
-  const allocations = stock ? b.reserved : b[stage];
-  return Object.values(allocations).reduce((sum, n) => sum + n, stock ? b.available : 0);
+const sum = rows => rows.reduce((n, r) => n + (r.qty || r.reverted || 0), 0);
+const orderTag = order => order ? '#' + (order.orderNumber || order.orderNo?.replace(/^ORD-/, '')) : 'Display';
+const age = (start, end) => {
+  const mins = Math.max(0, Math.floor((end - start) / 60000));
+  if (mins < 60) return mins + ' min';
+  if (mins < 1440) return Math.floor(mins / 60) + 'h ' + mins % 60 + 'm';
+  return Math.floor(mins / 1440) + 'd ' + Math.floor(mins % 1440 / 60) + 'h';
 };
 const stamp = date => new Date(date).toLocaleString('en-IN', {
-  day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata',
 });
-const historyTimestamp = b => b.history?.[b.history.length - 1]?.at || b.createdAt;
-const getDateLayerMeta = (dateValue) => {
-  const dt = new Date(dateValue);
-  if (Number.isNaN(dt.getTime())) {
-    return { key: 'unknown', title: 'Earlier', sortTs: 0 };
+function DatedStatus({ row, now }) {
+  const { order, pickup, at, timed } = row;
+  const end = pickup || at;
+  const mins = (end - now) / 60000;
+  const color = order && immediateToday(order, now) ? COLORS.warning
+    : mins < 0 ? COLORS.danger : mins < 60 ? COLORS.warning : mins < 180 ? '#906014' : COLORS.success;
+  return (
+    <View>
+      {(order || timed) && (
+        <Text style={[s.deadline, { color, fontWeight: '700' }]}>
+          {order && immediateToday(order, now) ? 'Takeaway' : (order ? 'Pickup · ' : 'Finish · ') + remaining(end, now)}
+        </Text>
+      )}
+      {timed && <Text style={s.meta}>Finish by {timeLabel(at)}{order ? ' · ' + finishBeforePickup + ' min before pickup' : ''}{at < now ? ' · overdue' : ''}</Text>}
+      {order && order.time !== 'ASAP' && <Text style={s.meta}>Pickup · {stamp(pickup)}</Text>}
+    </View>
+  );
+}
+
+function Quantity({ max, qty, change }) {
+  if (max < 2) return null;
+  return (
+    <View style={s.row}>
+      <Text style={s.meta}>Quantity</Text>
+      <View style={s.row}>
+        <Button disabled={qty <= 1} onPress={() => change(qty - 1)}>−</Button>
+        <Text style={s.name}>{qty} / {max}</Text>
+        <Button disabled={qty >= max} onPress={() => change(qty + 1)}>+</Button>
+      </View>
+    </View>
+  );
+}
+
+function BakingCard({ row, uri, now, busy, submit, open, focused }) {
+  const [qty, setQty] = useState(row.qty);
+  const starting = row.stage === 'pending';
+  return (
+    <View style={[s.ticket, focused && s.highlight]}>
+      {!!row.batch.cancelledOrderNo && (
+        <Text style={[s.name, { color: '#ba2525' }]}>{row.batch.cancelledOrderNo} cancelled · Finish for display</Text>
+      )}
+      <Pressable accessibilityRole="button" onPress={open} style={s.ticketHeader}>
+        <CakeThumb uri={uri} size={62} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={s.name}>{label(row.batch)} ×{row.qty}</Text>
+          <Text style={[s.meta, { color: starting ? COLORS.warning : COLORS.info }]}>
+            {orderTag(row.order)} · {starting ? COLORS.status.pending.label : COLORS.status.cooking.label}
+          </Text>
+          <DatedStatus row={row} now={now} />
+          {!!row.order?.notes && <Text style={s.deadline}>{row.order.notes}</Text>}
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={COLORS.textLight} />
+      </Pressable>
+      <Quantity max={row.qty} qty={qty} change={setQty} />
+      <SlideToConfirm
+        compact disabled={busy}
+        label={starting ? 'Slide to Start' : 'Slide to Mark Ready'}
+        icon={starting ? 'flame' : 'checkmark-done'}
+        color={starting ? COLORS.primary : COLORS.success}
+        onConfirm={() => submit({ stage: row.stage, qty, revision: row.batch.revision }, row.batch._id)}
+      />
+    </View>
+  );
+}
+
+function LiveCard({ row, uri, open, focused, now }) {
+  const reserved = row.stage === 'reserved';
+  return (
+    <Pressable accessibilityRole="button" onPress={open} style={[s.ticket, s.liveCard, focused && s.highlight]}>
+      <View style={{ alignItems: 'center', backgroundColor: COLORS.surfaceAlt }}>
+        {uri ? (
+          <Image source={{ uri }} style={s.liveImage} />
+        ) : (
+          <View style={[s.liveImage, s.liveImageFallback]}>
+            <Ionicons name="gift-outline" size={34} color={COLORS.primary} />
+          </View>
+        )}
+        <Text style={s.liveQty}>×{row.qty}</Text>
+      </View>
+      <View style={{ padding: 10, gap: 3 }}>
+        <Text style={s.name}>{row.batch.name}</Text>
+        <Text style={s.meta}>{row.batch.variant || 'Standard'} · {age(row.at, now)} in chiller</Text>
+        <Text style={[s.stockLine, reserved ? s.reserved : s.available]}>
+          {reserved ? orderTag(row.order) + ' · Reserved' : 'Available'}
+        </Text>
+        {row.order && <Text style={s.meta}>Pickup · {row.order.time === 'ASAP' ? 'Takeaway' : stamp(pickupAt(row.order))}</Text>}
+      </View>
+    </Pressable>
+  );
+}
+
+function historySummary(row) {
+  if (row.cancelled) return 'Order cancelled ×' + row.reverted;
+  const totals = {};
+  for (const [bucket, qty] of Object.entries(row.stock)) {
+    if (!qty) continue;
+    const stage = bucket.split('/')[0];
+    const name = { available: 'In chiller', reserved: 'Reserved', sold: 'Delivered', removed: 'Removed' }[stage];
+    if (name) totals[name] = (totals[name] || 0) + qty;
   }
-  const dayStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const diffDays = Math.round((todayStart.getTime() - dayStart.getTime()) / 86400000);
-  const formattedDate = dt.toLocaleDateString('en-IN', {
-    day: 'numeric', month: 'short', year: 'numeric',
-  });
-  let layerTitle;
-  if (diffDays === 0) {
-    layerTitle = `Today · ${formattedDate}`;
-  } else if (diffDays === 1) {
-    layerTitle = `Yesterday · ${formattedDate}`;
-  } else {
-    const weekday = dt.toLocaleDateString('en-IN', { weekday: 'short' });
-    layerTitle = `${weekday} · ${formattedDate}`;
-  }
-  const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-  return { key, title: layerTitle, sortTs: dayStart.getTime() };
-};
-const formatOrderNumber = (orderNo, order) => {
-  const raw = order?.orderNumber || (orderNo ? String(orderNo).replace(/^ORD-/i, '') : '');
-  return raw ? `#${raw}` : '';
-};
-const formatElapsed = (dateValue, nowMs = Date.now()) => {
-  const ts = new Date(dateValue).getTime();
-  if (!Number.isFinite(ts)) return '';
-  const diffMins = Math.max(0, Math.floor((nowMs - ts) / 60000));
-  if (diffMins < 1) return 'Just now';
-  if (diffMins === 1) return '1 min';
-  if (diffMins < 60) return `${diffMins} mins`;
-  const hours = Math.floor(diffMins / 60);
-  if (hours < 24) return `${hours} hr${hours === 1 ? '' : 's'}`;
-  return `${Math.floor(hours / 24)}d`;
-};
+  if (row.reverted) totals.Reverted = row.reverted;
+  return Object.entries(totals).map(([name, n]) => name + ' ×' + n).join(' · ');
+}
+
+function BatchDetails({ row, busy, submit, close, viewOrder, now, error }) {
+  const [action, setAction] = useState('');
+  const [reason, setReason] = useState('');
+  const [qty, setQty] = useState(row.qty);
+  const { batch, stage, order } = row;
+  const live = ['available', 'reserved'].includes(stage);
+  const revert = stage === 'cooking' ? 'Undo start' : 'Back to Making';
+  const started = batch.history?.find(e => e.action === 'pending → cooking');
+  const duration = started && Math.round((row.at - Date.parse(started.at)) / 60000);
+  const correct = async () => {
+    const saved = await submit({
+      stage, qty, action, completion: row.completion, reason: reason.trim(), revision: batch.revision, orderId: row.owner,
+    }, batch._id);
+    if (saved) close();
+  };
+  return (
+    <ScrollView
+      style={s.requestModalScroll}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={[s.form, { paddingBottom: 20 }]}
+    >
+      <Text style={s.name}>{label(batch)} · ×{row.qty || row.reverted}</Text>
+      {!action && (
+        <>
+          {live && <Text style={s.deadline}>In chiller · {age(row.at, now)}</Text>}
+          {(live || stage === 'history') && (
+            <Text style={s.meta}>{row.cancelled ? 'Cancelled' : 'Ready'} {stamp(row.at)}{row.by ? ' by ' + row.by : ''}
+              {!row.cancelled && duration >= 0 && started ? ' · ' + duration + ' min from first start' : ''}
+            </Text>
+          )}
+          {stage === 'history' && <Text style={s.meta}>{historySummary(row)}</Text>}
+          {stage === 'history' && row.exits.map((exit, index) => (
+            <Text key={index} style={s.meta}>{exit.qty} × {exit.label} after {age(row.at, exit.at)} in chiller</Text>
+          ))}
+          {order && (
+            <View style={{ gap: 6 }}>
+              <Text style={s.name}>{orderTag(order)} · {order.customerName || order.name || 'Customer'}</Text>
+              <Text selectable style={s.meta}>{order.phone} · Pickup {order.time === 'ASAP' ? 'Takeaway' : stamp(pickupAt(order))}</Text>
+              {!!order.notes && <Text style={s.deadline}>{order.notes}</Text>}
+              <Button active onPress={() => viewOrder(order)}>View Order</Button>
+            </View>
+          )}
+          {(live || stage === 'cooking') && (
+            <Button disabled={busy} onPress={() => setAction('revert')}>{revert}</Button>
+          )}
+          {stage === 'available' && <Button disabled={busy} onPress={() => setAction('remove')}>Remove from display</Button>}
+        </>
+      )}
+      {!!action && (
+        <View style={s.actionCard}>
+          <Quantity max={row.qty} qty={qty} change={setQty} />
+          {action === 'remove' && (
+            <View style={s.wrap}>
+              {['Expired', 'Damaged', 'Other'].map(option => (
+                <Button key={option} active={reason === option} onPress={() => setReason(option === 'Other' ? '' : option)}>{option}</Button>
+              ))}
+            </View>
+          )}
+          <View style={s.modalSearchBox}>
+            <TextInput
+              placeholder="Reason for change"
+              placeholderTextColor={COLORS.textLight}
+              maxLength={240}
+              style={s.modalSearchInput}
+              value={reason}
+              onChangeText={setReason}
+              returnKeyType="done"
+            />
+            {reason.length > 0 && (
+              <Pressable onPress={() => setReason('')} hitSlop={10} accessibilityLabel="Clear reason">
+                <Ionicons name="close-circle" size={17} color={COLORS.textLight} />
+              </Pressable>
+            )}
+          </View>
+          <Text style={s.meta}>
+            {action === 'remove' ? 'This quantity will no longer be available for sale.'
+              : stage === 'reserved' ? 'Delivery will be blocked until the cake is ready again.'
+              : 'This will return the selected quantity to the previous stage.'}
+          </Text>
+          {!!error && <Text style={s.requestModalError}>{error}</Text>}
+          <View style={s.modalFooterRow}>
+            <PressableScale
+              style={s.modalCancelBtn}
+              disabled={busy}
+              onPress={() => {
+                Keyboard.dismiss();
+                setAction('');
+              }}
+              haptic="selection"
+            >
+              <Text style={s.modalCancelBtnText}>Cancel</Text>
+            </PressableScale>
+            <PressableScale
+              style={[
+                s.modalOkBtn,
+                { flex: 1.5 },
+                (busy || !reason.trim()) && { opacity: 0.5 },
+              ]}
+              disabled={busy || !reason.trim()}
+              onPress={() => {
+                Keyboard.dismiss();
+                correct();
+              }}
+              haptic="light"
+            >
+              <Text style={s.modalPrimaryBtnText}>
+                {action === 'remove' ? 'Confirm removal' : 'Confirm reversal'} ×{qty}
+              </Text>
+            </PressableScale>
+          </View>
+        </View>
+      )}
+      {!action && !!error && <Text style={s.requestModalError}>{error}</Text>}
+      {!action && <ActivityTable title="Cake activity" rows={kitchenActivity(batch)} showQty />}
+    </ScrollView>
+  );
+}
 
 function CakeThumb({ uri, size = 56, radius = 14 }) {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [uri]);
-
-  const showImage = Boolean(uri) && !failed;
+  const [failedUri, setFailedUri] = useState(null);
+  const showImage = Boolean(uri) && failedUri !== uri;
   return (
     <View style={[s.thumbBox, { width: size, height: size, borderRadius: radius }]}>
       {showImage ? (
@@ -101,7 +307,7 @@ function CakeThumb({ uri, size = 56, radius = 14 }) {
           source={{ uri }}
           style={s.thumbImg}
           resizeMode="cover"
-          onError={() => setFailed(true)}
+          onError={() => setFailedUri(uri)}
         />
       ) : (
         <View style={s.thumbFallback}>
@@ -125,216 +331,250 @@ function Button({ children, onPress, active, disabled, style }) {
   );
 }
 
-function RequestForm({ submit, busy }) {
-  const { items, batches } = useApp();
-  const [customer, setCustomer] = useState(false);
+function RequestForm({ submit, busy, error, due, onClearDue, onOpenPicker, onClose }) {
+  const { items } = useApp();
   const [choice, setChoice] = useState(null);
   const [query, setQuery] = useState('');
   const [qty, setQty] = useState('1');
-  const [due, setDue] = useState('');
-  const [picker, setPicker] = useState(false);
   const [requestId] = useState(() => Date.now() + '-' + Math.random().toString(36).slice(2));
-  const itemById = useMemo(
-    () => new Map(items.map(item => [String(item._id), item])),
-    [items],
-  );
-  const options = customer ? batches.filter(b => b.orderId && b.pending && !b.requestId)
-    : items.flatMap(item => (item.variants?.length ? item.variants : [{ weight: '' }])
+  const options = items.flatMap(item => (item.variants?.length ? item.variants : [{ weight: '' }])
       .map(v => ({
         name: item.name,
         itemId: item._id,
         variant: v.weight,
         image: item.image || item.imageUrls?.[0],
       })));
-  const matches = options.filter(b => [b.orderNo, label(b)].join(' ').toLowerCase().includes(query.toLowerCase()));
-  const optionImageUri = entry => {
-    const item = itemById.get(String(entry?.itemId));
-    return resolveMediaUrl(entry?.image || item?.image || item?.imageUrls?.[0]);
-  };
+  const matches = options.filter(item => label(item).toLowerCase().includes(query.toLowerCase()));
+  const disabled = busy || !choice || !/^[1-9]\d*$/.test(qty);
   return (
     <View style={s.form}>
-      <View style={s.wrap}>
-        {[false, true].map(value => (
-          <Button key={String(value)} active={customer === value} onPress={() => {
-            setCustomer(value); setChoice(null); setQuery('');
-          }}>{value ? 'Customer Order' : 'Display Stock'}</Button>
-        ))}
+      <View style={s.modalSearchBox}>
+        <Ionicons name="search" size={16} color={COLORS.textSecondary} />
+        <TextInput
+          placeholder="Find a menu cake"
+          placeholderTextColor={COLORS.textLight}
+          style={s.modalSearchInput}
+          value={query}
+          onChangeText={v => { setQuery(v); setChoice(null); }}
+          returnKeyType="search"
+        />
+        {query.length > 0 && (
+          <Pressable
+            onPress={() => { setQuery(''); setChoice(null); }}
+            hitSlop={10}
+            accessibilityLabel="Clear cake search"
+          >
+            <Ionicons name="close-circle" size={17} color={COLORS.textLight} />
+          </Pressable>
+        )}
       </View>
-      {customer && <Text style={s.meta}>Choose an automatic request to schedule all or part of its pending quantity.</Text>}
-      <TextInput placeholder={customer ? 'Find order or cake' : 'Find a menu cake'} style={s.input}
-        value={query} onChangeText={v => { setQuery(v); setChoice(null); }} />
       {choice ? (
         <PressableScale onPress={() => setChoice(null)} style={s.selectedChoiceCard} haptic="selection">
-          <CakeThumb uri={optionImageUri(choice)} size={42} radius={10} />
+          <CakeThumb uri={resolveMediaUrl(choice.image)} size={42} radius={10} />
           <View style={{ flex: 1 }}>
-            <Text style={s.name} numberOfLines={1}>{[choice.orderNo, label(choice)].filter(Boolean).join(' · ')}</Text>
+            <Text style={s.name} numberOfLines={1}>{label(choice)}</Text>
             <Text style={s.meta}>Tap to change cake</Text>
           </View>
           <Ionicons name="swap-horizontal" size={18} color={COLORS.primary} />
         </PressableScale>
       ) : (
-        <ScrollView nestedScrollEnabled style={{ maxHeight: 210 }} keyboardShouldPersistTaps="handled">
-          {matches.map(b => (
-            <Pressable key={b._id || JSON.stringify([b.itemId, b.variant])} style={[s.option, s.optionRow]}
-              onPress={() => setChoice(b)} accessibilityRole="button">
-              <CakeThumb uri={optionImageUri(b)} size={42} radius={10} />
+        <View style={s.matchesBox}>
+          {matches.map((b, idx) => (
+            <Pressable
+              key={JSON.stringify([b.itemId, b.variant])}
+              style={[s.option, s.optionRow, idx === matches.length - 1 && { borderBottomWidth: 0 }]}
+              onPress={() => {
+                Keyboard.dismiss();
+                setChoice(b);
+              }}
+              accessibilityRole="button"
+            >
+              <CakeThumb uri={resolveMediaUrl(b.image)} size={42} radius={10} />
               <View style={{ flex: 1 }}>
                 <Text style={s.name}>{label(b)}</Text>
-                {customer && <Text style={s.meta}>{b.orderNo} · {b.pending} pending · {b.pickup}</Text>}
               </View>
+              <Ionicons name="chevron-forward" size={16} color={COLORS.textLight} />
             </Pressable>
           ))}
-          {!matches.length && <Text style={s.meta}>No matching {customer ? 'pending requests' : 'cakes'}</Text>}
-        </ScrollView>
+          {!matches.length && <Text style={s.noMatchesText}>No matching cakes</Text>}
+        </View>
       )}
       <View style={s.row}>
         <Text style={s.name}>Quantity</Text>
         <TextInput accessibilityLabel="Request quantity" style={s.qty} value={qty} keyboardType="number-pad" onChangeText={setQty} />
       </View>
-      <Button onPress={() => setPicker(true)}>{due || 'Set completion time (optional)'}</Button>
-      {due && <Button onPress={() => setDue('')}>Remove completion time</Button>}
-      <Button active disabled={busy || !choice || !/^[1-9]\d*$/.test(qty) || (customer && +qty > choice.pending)}
-        onPress={() => submit({
-          itemId: choice.itemId, variant: choice.variant, orderId: choice.orderId,
-          qty: +qty, due: due || null, purpose: customer ? 'customer' : 'display', requestId,
-        })}>{customer ? 'Schedule request' : 'Request display stock'}</Button>
-      <BookingDateTimeModal visible={picker} onClose={() => setPicker(false)}
-        onConfirm={(date, time) => { setDue(date + ' ' + time); setPicker(false); }} />
-    </View>
-  );
-}
-
-function Ticket({ batch: b, stage, busy, order, imageUri, lastSync, onOpenActivity, onOpenAction }) {
-  const n = count(b, stage);
-  const editable = stage === 'pending' || stage === 'cooking';
-  const orderLabel = formatOrderNumber(b.orderNo, order);
-  const createdAgo = formatElapsed(b.createdAt, lastSync);
-
-  const isHistory = stage === 'history';
-  const historyAt = isHistory ? historyTimestamp(b) : null;
-  const timeText = isHistory
-    ? (historyAt ? stamp(historyAt) : '')
-    : createdAgo;
-
-  return (
-    <View style={s.ticket}>
-      <View style={s.ticketHeader}>
-        <CakeThumb uri={imageUri} size={60} radius={14} />
-        <View style={{ flex: 1, gap: 6 }}>
-          <View style={s.row}>
-            <Text style={[s.name, { flex: 1 }]}>{label(b)}</Text>
-            <Text style={s.amount}>×{isHistory ? b.quantity : n}</Text>
-          </View>
-
-          <View style={s.metaRow}>
-            {orderLabel ? (
-              <View style={s.orderIdPill}>
-                <Text style={s.orderIdPillText}>{orderLabel}</Text>
-              </View>
-            ) : null}
-
-            {timeText ? (
-              <View style={s.createdWrap}>
-                <Ionicons name="time-outline" size={13} color={COLORS.textSecondary} />
-                <Text style={s.createdText}>{timeText}</Text>
-              </View>
-            ) : null}
-
-            <PressableScale
-              onPress={() => onOpenActivity(b, order)}
-              haptic="selection"
-              containerStyle={{ marginLeft: 'auto' }}
-              style={s.activityIconBtn}
-              accessibilityLabel="View batch activity"
-            >
-              <Ionicons name="document-text-outline" size={16} color={COLORS.primary} />
-            </PressableScale>
-          </View>
-        </View>
-      </View>
-
-      {editable && (b.due || b.pickup) && <Text style={s.deadline}>Due {b.due || b.pickup}</Text>}
-      {editable && !!order?.notes && <Text style={s.meta}>{order.notes}</Text>}
-
-      {stage === 'stock' && (
-        <View style={s.stock}>
-          {b.available > 0 && (
-            <Text style={[s.stockLine, s.available]}>Available ×{b.available}</Text>
-          )}
-          {Object.entries(b.reserved).map(([id, units]) => (
-            <Text key={id} style={[s.stockLine, s.reserved]}>
-              Reserved ×{units} · Order {formatOrderNumber(b.orderNumbers[id]) || b.orderNumbers[id]}
-            </Text>
-          ))}
-        </View>
-      )}
-
-      {editable && (
-        <Button
-          active
+      <Button onPress={onOpenPicker}>{due || 'Set completion time (optional)'}</Button>
+      {!!due && <Button onPress={onClearDue}>Remove completion time</Button>}
+      {!!error && <Text accessibilityRole="alert" style={s.requestModalError}>{error}</Text>}
+      <View style={s.modalFooterRow}>
+        <PressableScale
+          style={s.modalCancelBtn}
           disabled={busy}
-          onPress={() => onOpenAction(b, order, n)}
-          style={s.singleActionBtn}
+          onPress={onClose}
+          haptic="selection"
         >
-          {stage === 'pending' ? 'Start cooking' : 'Finish'}
-        </Button>
-      )}
+          <Text style={s.modalCancelBtnText}>Close</Text>
+        </PressableScale>
+        <PressableScale
+          style={[
+            s.modalOkBtn,
+            { flex: 1.5 },
+            disabled && { opacity: 0.5 },
+          ]}
+          disabled={disabled}
+          onPress={() => submit({
+            itemId: choice.itemId, variant: choice.variant,
+            qty: +qty, due: due || null, purpose: 'display', requestId,
+          })}
+          haptic="light"
+        >
+          <Text style={s.modalPrimaryBtnText}>
+            {busy ? 'Saving…' : 'Request display stock'}
+          </Text>
+        </PressableScale>
+      </View>
     </View>
   );
 }
 
-export const KitchenScreen = () => {
+export const KitchenScreen = ({ route, navigation }) => {
   const { items, orders, batches, refreshBoard, loading, lastSync } = useApp();
   const { showToast } = useToast();
+  const { reducedMotion } = useAccessibilityPrefs();
   const blurTargetRef = useScreenBlurTarget();
   const insets = useSafeAreaInsets();
-  const [stage, setStage] = useState('pending');
+  const [selectedStage, setStage] = useState('live');
+  const [segmentLayouts, setSegmentLayouts] = useState({});
+  const pillX = useSharedValue(0);
+  const pillW = useSharedValue(0);
   const [form, setForm] = useState(false);
+  const [requestDue, setRequestDue] = useState('');
+  const [requestPickerOpen, setRequestPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [activityModal, setActivityModal] = useState(null); // { batch, order }
-  const [actionModal, setActionModal] = useState(null); // { batch, order, maxQty }
-  const [actionQty, setActionQty] = useState('1');
+  const [activityModal, setActivityModal] = useState(null);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [draftFilter, setDraftFilter] = useState('All');
   const saving = useRef(false);
-
-  const byId = useMemo(() => new Map(orders.map(o => [o._id, o])), [orders]);
   const itemById = useMemo(() => new Map(items.map(i => [String(i._id), i])), [items]);
   const getBatchImageUri = (b) => {
     const item = itemById.get(String(b?.itemId));
     return resolveMediaUrl(b?.image || item?.image || item?.imageUrls?.[0]);
   };
-  const rows = useMemo(() => {
-    const filtered = batches.filter(b => count(b, stage) && [
-      label(b), b.orderNo, ...Object.values(b.orderNumbers || {}),
-    ].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-    if (stage === 'pending' || stage === 'cooking') filtered.reverse();
-    return filtered;
-  }, [batches, query, stage]);
-
-  const historySections = useMemo(() => {
-    if (stage !== 'history') return [];
-    const groups = new Map();
-    const sorted = [...rows].sort((a, b) => {
-      const ta = new Date(historyTimestamp(a)).getTime() || 0;
-      const tb = new Date(historyTimestamp(b)).getTime() || 0;
-      return tb - ta;
-    });
-    for (const batch of sorted) {
-      const meta = getDateLayerMeta(historyTimestamp(batch));
-      if (!groups.has(meta.key)) {
-        groups.set(meta.key, {
-          key: meta.key,
-          title: meta.title,
-          sortTs: meta.sortTs,
-          data: [],
-        });
-      }
-      groups.get(meta.key).data.push(batch);
+  const [focusId, setFocusId] = useState(null);
+  const [filter, setFilter] = useState('All');
+  const [expanded, setExpanded] = useState({});
+  const board = useMemo(() => productionBoard(batches, orders), [batches, orders]);
+  const requestedId = route?.params?.orderId;
+  const [lastRequest, setLastRequest] = useState(null);
+  if (requestedId !== lastRequest) {
+    setLastRequest(requestedId);
+    if (requestedId) {
+      setFocusId(requestedId);
+      setStage('baking');
+      setFilter('All');
+      setActivityModal(null);
+      setQuery('');
+      setError('');
     }
-    return Array.from(groups.values()).sort((a, b) => b.sortTs - a.sortTs);
-  }, [rows, stage]);
+  }
+  useEffect(() => {
+    if (requestedId) navigation?.setParams({ orderId: null });
+  }, [requestedId, navigation]);
+  const focusOrder = orders.find(o => o._id === focusId);
+  const stage = focusOrder?.status === 'ready' ? 'live' : selectedStage;
+  if (focusOrder && !['ready', 'cooking', 'pending'].includes(focusOrder.status)) {
+    setFocusId(null);
+  }
 
+  const recent = board.history.filter(r => r.cancelled && lastSync - r.at < 3 * 60 * 60 * 1000);
+  const rows = board[stage].filter(r => {
+    if (focusId && r.order?._id !== focusId) return false;
+    if (!matchesStageFilter(r, stage, filter)) return false;
+    return [label(r.batch), r.order?.orderNo, orderTag(r.order), ...Object.values(r.batch.orderNumbers || {})]
+      .join(' ').toLowerCase().includes(query.trim().toLowerCase());
+  });
+  const sections = sectionsFor(rows, stage, lastSync, expanded, Boolean(focusId));
+  const open = row => { setError(''); setActivityModal(row); };
+  const close = () => { setActivityModal(null); setError(''); };
+  const switchTab = tab => {
+    setStage(tab);
+    setFocusId(null);
+    setFilter('All');
+    setDraftFilter('All');
+    setExpanded({});
+    setError('');
+    setQuery('');
+  };
+
+  useEffect(() => {
+    if (!navigation?.addListener) return undefined;
+    const resetToDefault = () => {
+      setStage('live');
+      setFocusId(null);
+      setFilter('All');
+      setDraftFilter('All');
+      setExpanded({});
+      setError('');
+      setQuery('');
+      setFilterSheetOpen(false);
+    };
+    const unsubBlur = navigation.addListener('blur', resetToDefault);
+    const unsubTabPress = navigation.addListener('tabPress', resetToDefault);
+    return () => {
+      unsubBlur();
+      unsubTabPress();
+    };
+  }, [navigation]);
+
+  useEffect(() => {
+    const activeLayout = segmentLayouts[stage];
+    if (!activeLayout) return;
+
+    if (reducedMotion || pillW.get() === 0) {
+      pillX.set(activeLayout.x);
+      pillW.set(activeLayout.width);
+      return;
+    }
+
+    pillX.set(
+      withSpring(activeLayout.x, {
+        duration: 250,
+        dampingRatio: 0.88,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+    pillW.set(
+      withSpring(activeLayout.width, {
+        duration: 250,
+        dampingRatio: 0.88,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+  }, [stage, segmentLayouts, reducedMotion, pillX, pillW]);
+
+  const segmentPillStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: pillX.get() }],
+    width: pillW.get(),
+    opacity: pillW.get() > 0 ? 1 : 0,
+  }));
+
+  const openFilterSheet = () => {
+    setDraftFilter(filter);
+    setFilterSheetOpen(true);
+  };
+
+  const applyFilterSheet = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setFilter(draftFilter);
+    setFilterSheetOpen(false);
+  };
+
+  const activeFilterCount = filter !== 'All' ? 1 : 0;
+
+  const latestRow = activityModal && board[stage].find(row => row.id === activityModal.id);
+  const stale = activityModal && (!latestRow || latestRow.batch.revision !== activityModal.batch.revision);
   const submit = async (data, id) => {
     if (saving.current) return false;
     saving.current = true;
@@ -344,13 +584,16 @@ export const KitchenScreen = () => {
       await saveBatch(data, id);
       if (!id) {
         setForm(false);
-        setStage('pending');
+        setRequestDue('');
+        switchTab('baking');
         setQuery('');
-        showToast(data.purpose === 'customer' ? 'Kitchen request scheduled' : 'Display stock requested');
+        showToast('Display stock requested');
+      } else if (data.action) {
+        showToast(data.action === 'remove' ? 'Removed from display' : 'Preparation reverted');
       } else if (data.stage === 'pending') {
-        showToast(`Started cooking ×${data.qty}`);
+        showToast(`Started preparing ×${data.qty}`);
       } else if (data.stage === 'cooking') {
-        showToast(`Finished ×${data.qty}`);
+        showToast(`Ready ×${data.qty}`);
       } else {
         showToast('Kitchen batch updated');
       }
@@ -366,393 +609,410 @@ export const KitchenScreen = () => {
     }
   };
 
-  const openActionModal = (batch, order, maxQty) => {
-    setActionQty('1');
-    setActionModal({ batch, order, maxQty });
-  };
-
-  const adjustActionQty = (delta) => {
-    if (!actionModal) return;
-    const current = parseInt(actionQty, 10) || 1;
-    const next = Math.max(1, Math.min(actionModal.maxQty, current + delta));
-    setActionQty(String(next));
-  };
-
-  const confirmActionModal = async () => {
-    if (!actionModal) return;
-    const parsed = parseInt(actionQty, 10);
-    if (!Number.isFinite(parsed) || parsed < 1 || parsed > actionModal.maxQty) return;
-    const { batch } = actionModal;
-    const ok = await submit({ stage, qty: parsed, revision: batch.revision }, batch._id);
-    if (ok) {
-      setActionModal(null);
-    }
-  };
-
-  const actionOrderLabel = actionModal
-    ? formatOrderNumber(actionModal.batch.orderNo, actionModal.order)
-    : '';
-  const activityOrderLabel = activityModal
-    ? formatOrderNumber(activityModal.batch.orderNo, activityModal.order)
-    : '';
-  const parsedActionQty = parseInt(actionQty, 10);
-  const canConfirmAction =
-    Boolean(actionModal) &&
-    !busy &&
-    /^[1-9]\d*$/.test(actionQty) &&
-    parsedActionQty <= actionModal.maxQty;
-
   return (
     <View style={s.screen}>
       <View pointerEvents="none" style={s.ambientTop} />
       <View pointerEvents="none" style={s.ambientBottom} />
 
       <Header />
-      <View style={s.top}>
-        <Text style={s.heading}>{form ? 'New request' : 'Kitchen'}</Text>
-        <Button active={!form} disabled={busy} onPress={() => { setForm(!form); setError(''); }}>
-          {form ? 'Close' : '+ Request'}
-        </Button>
-      </View>
-      {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
-        {form ? (
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}>
-            <RequestForm submit={submit} busy={busy} />
-          </ScrollView>
-        ) : (
-          <>
-            <View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
-                {stages.map(tab => {
-                  const isActive = stage === tab;
-                  const tabCount = batches.reduce((sum, b) => sum + count(b, tab), 0);
-                  return (
-                    <PressableScale
-                      key={tab}
-                      onPress={() => { setStage(tab); setError(''); }}
-                      haptic="selection"
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: isActive }}
-                    >
-                      <LiquidGlassSurface
-                        radius={20}
-                        intensity={isActive ? 74 : 58}
-                        tone={isActive ? 'dark' : 'light'}
-                        blurTarget={null}
-                        elevated={!isActive}
-                        contentStyle={s.tabChipInner}
-                      >
-                        <Text style={[s.buttonLabel, isActive && { color: COLORS.textWhite }]}>
-                          {title(tab)} {tabCount}
-                        </Text>
-                      </LiquidGlassSurface>
-                    </PressableScale>
-                  );
-                })}
-              </ScrollView>
-            </View>
-            <View style={{ paddingHorizontal: 18, marginBottom: 12 }}>
-              <LiquidGlassSurface
-                radius={20}
-                intensity={62}
-                tone="light"
-                blurTarget={null}
-                contentStyle={s.searchGlassInner}
-              >
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Search cake, weight or order number"
-                  placeholderTextColor={COLORS.textLight}
-                  style={s.searchGlassInput}
-                />
-              </LiquidGlassSurface>
-            </View>
-            {stage === 'history' ? (
-              <SectionList
-                sections={historySections}
-                keyExtractor={b => b._id + '-' + b.revision}
-                contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 120 }}
-                keyboardShouldPersistTaps="handled"
-                stickySectionHeadersEnabled={false}
-                renderSectionHeader={({ section }) => (
-                  <View style={s.dateLayerHeader}>
-                    <View style={s.dateLayerLeft}>
-                      <Ionicons name="calendar-outline" size={14} color={COLORS.primaryDark} />
-                      <Text style={s.dateLayerTitle}>{section.title}</Text>
-                    </View>
-                    <View style={s.dateLayerCountPill}>
-                      <Text style={s.dateLayerCountText}>
-                        {section.data.length} {section.data.length === 1 ? 'batch' : 'batches'}
+      {recent.length > 0 && !(stage === 'history' && filter === 'Reverted') && (
+        <Pressable accessibilityRole="button" onPress={() => {
+          switchTab('history');
+          setFilter('Reverted');
+          setDraftFilter('Reverted');
+        }} style={{ marginHorizontal: 16, padding: 12, backgroundColor: '#fee4e2', borderRadius: 12 }}>
+          <Text style={{ color: '#9d1c17', fontWeight: '700' }}>
+            {recent[0].orderNo} cancelled · {label(recent[0].batch)} · View history →
+          </Text>
+        </Pressable>
+      )}
+
+      {/* Floating Liquid Glass Segmented Switcher (Baking / Live / History) */}
+      <View style={s.segmentWrap}>
+        <LiquidGlassSurface
+          radius={OUTER_SEGMENT_RADIUS}
+          intensity={64}
+          tone="light"
+          blurTarget={null}
+          contentStyle={s.segmentInner}
+        >
+          <View style={s.segmentBar}>
+            <Animated.View pointerEvents="none" style={[s.activeSegmentPill, segmentPillStyle]} />
+
+            {KITCHEN_SEGMENTS.map((seg) => {
+              const isActive = stage === seg.key;
+              const tabCount = sum(board[seg.key]);
+              return (
+                <Pressable
+                  key={seg.key}
+                  onLayout={(e) => {
+                    const { x, width } = e.nativeEvent.layout;
+                    setSegmentLayouts((prev) => {
+                      const prevL = prev[seg.key];
+                      if (prevL && prevL.x === x && prevL.width === width) return prev;
+                      return { ...prev, [seg.key]: { x, width } };
+                    });
+                  }}
+                  style={s.segmentBtn}
+                  onPress={() => {
+                    if (stage !== seg.key) {
+                      Haptics.selectionAsync().catch(() => {});
+                      switchTab(seg.key);
+                    } else if (focusId) {
+                      Haptics.selectionAsync().catch(() => {});
+                      switchTab(seg.key);
+                    }
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isActive }}
+                >
+                  <Ionicons
+                    name={seg.icon}
+                    size={15}
+                    color={isActive ? COLORS.primaryDark : COLORS.textSecondary}
+                  />
+                  <Text style={[s.segmentText, isActive && s.segmentTextActive]} numberOfLines={1}>
+                    {seg.label}
+                  </Text>
+                  {tabCount > 0 && (
+                    <View style={[s.segCountBadge, isActive && s.segCountBadgeActive]}>
+                      <Text style={[s.segCountText, isActive && s.segCountTextActive]}>
+                        {tabCount > 99 ? '99+' : tabCount}
                       </Text>
                     </View>
-                  </View>
-                )}
-                renderItem={({ item }) => (
-                  <Ticket
-                    batch={item}
-                    stage={stage}
-                    busy={busy}
-                    order={byId.get(item.orderId)}
-                    imageUri={getBatchImageUri(item)}
-                    lastSync={lastSync}
-                    onOpenActivity={(batch, order) => setActivityModal({ batch, order })}
-                    onOpenAction={openActionModal}
-                  />
-                )}
-                ListEmptyComponent={
-                  <Text style={s.empty}>
-                    {loading
-                      ? 'Syncing kitchen…'
-                      : query
-                      ? 'No matching cakes'
-                      : 'No production history yet'}
-                  </Text>
-                }
-              />
-            ) : (
-              <FlatList
-                key={stage}
-                data={rows}
-                keyExtractor={b => b._id + '-' + b.revision}
-                contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 120 }}
-                keyboardShouldPersistTaps="handled"
-                renderItem={({ item }) => (
-                  <Ticket
-                    batch={item}
-                    stage={stage}
-                    busy={busy}
-                    order={byId.get(item.orderId)}
-                    imageUri={getBatchImageUri(item)}
-                    lastSync={lastSync}
-                    onOpenActivity={(batch, order) => setActivityModal({ batch, order })}
-                    onOpenAction={openActionModal}
-                  />
-                )}
-                ListEmptyComponent={
-                  <Text style={s.empty}>
-                    {loading
-                      ? 'Syncing kitchen…'
-                      : query
-                      ? 'No matching cakes'
-                      : ({
-                          pending: 'No cakes waiting to be prepared',
-                          cooking: 'No cakes in preparation',
-                          stock: 'Ready cakes will appear here.',
-                        })[stage]}
-                  </Text>
-                }
-              />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+        </LiquidGlassSurface>
+      </View>
+
+      {/* Top Search, Filter & Request Controls (mirrors Orders bar) */}
+      <View style={s.topControls}>
+        <View style={s.topBar}>
+          <LiquidGlassSurface
+            radius={22}
+            intensity={62}
+            tone="light"
+            blurTarget={null}
+            style={s.searchGlass}
+            contentStyle={s.searchBar}
+          >
+            <Ionicons name="search" size={16} color={COLORS.textSecondary} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search cake, weight or order #..."
+              placeholderTextColor={COLORS.textLight}
+              style={s.searchInput}
+            />
+            {query.length > 0 && (
+              <PressableScale
+                onPress={() => setQuery('')}
+                hitSlop={12}
+                accessibilityLabel="Clear search"
+              >
+                <Ionicons name="close-circle" size={17} color={COLORS.textLight} />
+              </PressableScale>
             )}
-          </>
+          </LiquidGlassSurface>
+
+          <PressableScale
+            onPress={openFilterSheet}
+            haptic="selection"
+            accessibilityLabel="Open kitchen filters"
+          >
+            <LiquidGlassSurface
+              radius={22}
+              intensity={64}
+              tone="light"
+              blurTarget={null}
+              contentStyle={[
+                s.filterGlassBtn,
+                activeFilterCount > 0 && s.filterGlassBtnActive,
+              ]}
+            >
+              <Ionicons
+                name="options-outline"
+                size={18}
+                color={activeFilterCount > 0 ? COLORS.primary : COLORS.textPrimary}
+              />
+              {activeFilterCount > 0 && (
+                <View style={s.filterBadge}>
+                  <Text style={s.filterBadgeText}>{activeFilterCount}</Text>
+                </View>
+              )}
+            </LiquidGlassSurface>
+          </PressableScale>
+
+          <PressableScale
+            style={[s.requestBtn, busy && { opacity: 0.6 }]}
+            disabled={busy}
+            onPress={() => { setForm(true); setRequestDue(''); setError(''); }}
+            haptic="light"
+            accessibilityLabel="Create kitchen request"
+          >
+            <Ionicons name="add" size={19} color={COLORS.textWhite} />
+            <Text style={s.requestBtnText}>Request</Text>
+          </PressableScale>
+        </View>
+      </View>
+
+      {!!error && !form && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+      <BlurTargetView ref={blurTargetRef} style={{ flex: 1, overflow: 'hidden' }}>
+        {focusOrder ? (
+          <View style={s.focusBanner}>
+            <View style={s.focusIconBox}>
+              <Ionicons name="receipt-outline" size={16} color={COLORS.primaryDark} />
+            </View>
+            <View style={s.focusTextWrap}>
+              <Text style={s.focusTitle} numberOfLines={1} ellipsizeMode="tail">
+                {orderTag(focusOrder)} · {focusOrder.customerName || focusOrder.name || 'Customer'}
+              </Text>
+              <Text style={s.focusSub} numberOfLines={1}>
+                Showing cakes for this order
+              </Text>
+            </View>
+            <PressableScale
+              onPress={() => switchTab(stage)}
+              haptic="selection"
+              style={s.focusClearBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Show all kitchen orders"
+            >
+              <Ionicons name="close" size={14} color={COLORS.primaryDark} />
+              <Text style={s.focusClearText}>Show all</Text>
+            </PressableScale>
+          </View>
+        ) : (
+          <View style={s.filtersWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={s.filtersScroll}
+              contentContainerStyle={s.filters}
+            >
+              {filters[stage].map((option) => {
+                const selected = option === filter;
+                const optionCount = sum(
+                  board[stage].filter((r) => matchesStageFilter(r, stage, option))
+                );
+                return (
+                  <Pressable
+                    key={option}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setFilter(option);
+                      setDraftFilter(option);
+                    }}
+                    style={[s.filterPill, selected && s.filterPillOn]}
+                  >
+                    <Text style={[s.filterPillLabel, selected && s.filterPillLabelOn]}>
+                      {option}
+                    </Text>
+                    <View
+                      style={[
+                        s.filterCountCircle,
+                        selected && s.filterCountCircleOn,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          s.filterCountText,
+                          selected && s.filterCountTextOn,
+                        ]}
+                      >
+                        {optionCount}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
         )}
+
+            <SectionList
+              key={stage + (focusId || '') + filter}
+              style={{ flex: 1 }}
+              sections={sections}
+              keyExtractor={entry => Array.isArray(entry) ? entry[0].id : entry.id}
+              stickySectionHeadersEnabled={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: insets.bottom + 130 }}
+              renderSectionHeader={({ section }) => (
+                <Pressable style={s.dateLayerHeader} accessibilityRole="button" accessibilityState={{ expanded: Boolean(section.open) }}
+                  disabled={!!focusId}
+                  onPress={() => setExpanded(old => ({ ...old, [section.key]: !section.open }))}>
+                  <Text style={[s.dateLayerTitle, section.key === 'overdue' && { color: COLORS.danger }]}>{section.title}</Text>
+                  <Text style={s.dateLayerCountText}>{section.qty} {section.qty === 1 ? 'cake' : 'cakes'} {focusId ? '' : section.open ? '▴' : '▾'}</Text>
+                </Pressable>
+              )}
+              renderItem={({ item }) => {
+                if (Array.isArray(item)) return (
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    {item.map((r, idx) => r
+                      ? <LiveCard key={r.id} row={r} now={lastSync} uri={getBatchImageUri(r.batch)} open={() => open(r)} focused={!!focusId} />
+                      : <View key={idx} style={{ flex: 1 }} />)}
+                  </View>
+                );
+                if (stage === 'history') return (
+                  <Pressable style={[s.ticket, s.ticketHeader]} accessibilityRole="button" onPress={() => open(item)}>
+                    <CakeThumb uri={getBatchImageUri(item.batch)} />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text style={s.name}>{label(item.batch)}</Text>
+                      <Text style={s.meta}>{item.orderNo || orderTag(item.order)} · {item.cancelled ? 'Cancelled' : 'Ready'} {timeLabel(item.at)}</Text>
+                      <Text style={s.deadline}>{historySummary(item)}</Text>
+                    </View>
+                    {!!item.qty && <Text style={s.amount}>×{item.qty}</Text>}
+                  </Pressable>
+                );
+                return <BakingCard key={item.id + item.batch.revision} row={item}
+                  focused={!!focusId} now={lastSync} busy={busy} submit={submit}
+                  uri={getBatchImageUri(item.batch)} open={() => open(item)} />;
+              }}
+              ListEmptyComponent={<Text style={s.empty}>{loading ? 'Loading kitchen…' :
+                (filter !== 'All' || query || focusId) ? 'No matching cakes' :
+                { baking: 'No cakes to make', live: 'The chiller is empty', history: 'No cakes ready yet' }[stage]}</Text>}
+            />
       </BlurTargetView>
 
-      {/* Activity Modal Overlay */}
+      {/* New Request Modal Overlay (renders above bottom tab bar) */}
       <Modal
-        visible={Boolean(activityModal)}
+        visible={form}
         transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setActivityModal(null)}
-      >
-        <View style={s.modalOverlay}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setActivityModal(null)}
-            accessibilityLabel="Close activity"
-          />
-          <View style={s.modalCard}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>Batch Activity</Text>
-              <PressableScale
-                onPress={() => setActivityModal(null)}
-                style={s.modalCloseBtn}
-                accessibilityLabel="Close activity modal"
-              >
-                <Ionicons name="close" size={18} color={COLORS.textPrimary} />
-              </PressableScale>
-            </View>
-
-            {activityModal && (
-              <>
-                <View style={s.modalItemMeta}>
-                  <CakeThumb uri={getBatchImageUri(activityModal.batch)} size={48} radius={12} />
-                  <View style={{ flex: 1, gap: 6 }}>
-                    <Text style={s.modalCakeName}>{label(activityModal.batch)}</Text>
-                    <View style={s.modalBadgesRow}>
-                      {activityOrderLabel ? (
-                        <View style={s.orderIdPill}>
-                          <Text style={s.orderIdPillText}>{activityOrderLabel}</Text>
-                        </View>
-                      ) : null}
-                      <View style={s.createdWrap}>
-                        <Ionicons name="time-outline" size={13} color={COLORS.textSecondary} />
-                        <Text style={s.createdText}>
-                          {formatElapsed(activityModal.batch.createdAt, lastSync)}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                </View>
-
-                <ScrollView style={s.activityScroll} showsVerticalScrollIndicator={false}>
-                  {(activityModal.batch.history || []).length === 0 ? (
-                    <Text style={s.meta}>No activity recorded yet.</Text>
-                  ) : (
-                    activityModal.batch.history.map((e, index) => (
-                      <View key={index} style={[s.event, s.activityEventItem]}>
-                        <Text style={s.activityAction}>
-                          {[e.action, e.qty && '×' + e.qty, formatOrderNumber(e.orderNo)]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Text>
-                        <Text style={s.meta}>{stamp(e.at)} · {e.by}</Text>
-                      </View>
-                    ))
-                  )}
-                </ScrollView>
-
-                <PressableScale
-                  style={s.modalPrimaryBtn}
-                  onPress={() => setActivityModal(null)}
-                  haptic="selection"
-                >
-                  <Text style={s.modalPrimaryBtnText}>Close</Text>
-                </PressableScale>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
-
-      {/* Start Cooking / Finish Quantity Modal Overlay */}
-      <Modal
-        visible={Boolean(actionModal)}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => !busy && setActionModal(null)}
+        animationType="slide"
+        onRequestClose={() => !busy && setForm(false)}
       >
         <KeyboardAvoidingView
-          style={s.modalOverlay}
+          style={s.requestModalOverlay}
           behavior="padding"
           enabled={Platform.OS !== 'web'}
         >
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={() => !busy && setActionModal(null)}
-            accessibilityLabel="Cancel batch action"
+            onPress={() => !busy && setForm(false)}
+            accessibilityLabel="Close new request"
           />
-          <View style={s.modalCard}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>
-                {stage === 'pending' ? 'Start Cooking' : 'Finish Batch'}
-              </Text>
+          <View
+            style={[
+              s.requestModalSheet,
+              { paddingBottom: Math.max(insets.bottom, 12) },
+            ]}
+          >
+            <View style={s.requestModalHeader}>
+              <Text style={s.modalTitle}>Request display stock</Text>
               <PressableScale
                 disabled={busy}
-                onPress={() => setActionModal(null)}
+                onPress={() => { setForm(false); setError(''); }}
                 style={s.modalCloseBtn}
-                accessibilityLabel="Close quantity modal"
+                accessibilityLabel="Close new request modal"
               >
                 <Ionicons name="close" size={18} color={COLORS.textPrimary} />
               </PressableScale>
             </View>
+            <ScrollView
+              style={s.requestModalScroll}
+              contentContainerStyle={s.requestModalScrollContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {form && (
+                <RequestForm
+                  submit={submit}
+                  busy={busy}
+                  error={error}
+                  due={requestDue}
+                  onClearDue={() => setRequestDue('')}
+                  onOpenPicker={() => setRequestPickerOpen(true)}
+                  onClose={() => { setForm(false); setError(''); }}
+                />
+              )}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
-            {actionModal && (
-              <>
-                <View style={s.modalItemMeta}>
-                  <CakeThumb uri={getBatchImageUri(actionModal.batch)} size={48} radius={12} />
-                  <View style={{ flex: 1, gap: 6 }}>
-                    <Text style={s.modalCakeName}>{label(actionModal.batch)}</Text>
-                    <View style={s.modalBadgesRow}>
-                      {actionOrderLabel ? (
-                        <View style={s.orderIdPill}>
-                          <Text style={s.orderIdPillText}>{actionOrderLabel}</Text>
-                        </View>
-                      ) : null}
-                      <Text style={s.modalAvailableText}>
-                        Available: {actionModal.maxQty}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
+      <BookingDateTimeModal
+        visible={requestPickerOpen}
+        onClose={() => setRequestPickerOpen(false)}
+        onConfirm={(date, time) => {
+          setRequestDue(date + ' ' + time);
+          setRequestPickerOpen(false);
+        }}
+      />
 
-                <Text style={s.modalPrompt}>
-                  {stage === 'pending'
-                    ? 'How many would you like to start cooking?'
-                    : 'How many cakes are finished?'}
-                </Text>
+      {/* Liquid Glass Filter Sheet */}
+      <LiquidFilterSheet
+        visible={filterSheetOpen}
+        onClose={() => setFilterSheetOpen(false)}
+        title="Filter kitchen"
+        subtitle={`Narrow down ${stage} cakes`}
+        maxHeightRatio={0.48}
+        headerRight={
+          draftFilter !== 'All' ? (
+            <PressableScale
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                setDraftFilter('All');
+              }}
+              haptic="selection"
+              style={s.sheetResetBtn}
+            >
+              <Text style={s.sheetResetText}>Reset</Text>
+            </PressableScale>
+          ) : null
+        }
+        footer={
+          <PressableScale
+            onPress={applyFilterSheet}
+            haptic="light"
+            style={s.sheetApplyBtn}
+            accessibilityLabel="Apply filter"
+          >
+            <Text style={s.sheetApplyText}>Apply filter</Text>
+          </PressableScale>
+        }
+      >
+        <View style={s.sheetSection}>
+          <Text style={s.sheetSectionLabel}>Show cakes</Text>
+          <View style={s.sheetChipsGrid}>
+            {filters[stage].map((option) => {
+              const selected = draftFilter === option;
+              return (
+                <PressableScale
+                  key={option}
+                  onPress={() => setDraftFilter(option)}
+                  haptic="selection"
+                  style={[s.sheetChip, selected && s.sheetChipActive]}
+                >
+                  <Text style={[s.sheetChipText, selected && s.sheetChipTextActive]}>
+                    {option}
+                  </Text>
+                </PressableScale>
+              );
+            })}
+          </View>
+        </View>
+      </LiquidFilterSheet>
 
-                <View style={s.qtyStepperRow}>
-                  <PressableScale
-                    style={[s.qtyStepBtn, (parseInt(actionQty, 10) || 1) <= 1 && s.qtyStepBtnDisabled]}
-                    disabled={busy || (parseInt(actionQty, 10) || 1) <= 1}
-                    onPress={() => adjustActionQty(-1)}
-                    haptic="selection"
-                    accessibilityLabel="Decrease quantity"
-                  >
-                    <Ionicons name="remove" size={20} color={COLORS.primaryDark} />
-                  </PressableScale>
-
-                  <TextInput
-                    accessibilityLabel={'Quantity of ' + label(actionModal.batch)}
-                    keyboardType="number-pad"
-                    value={actionQty}
-                    onChangeText={setActionQty}
-                    editable={!busy}
-                    style={s.modalQtyInput}
-                  />
-
-                  <PressableScale
-                    style={[
-                      s.qtyStepBtn,
-                      (parseInt(actionQty, 10) || 0) >= actionModal.maxQty && s.qtyStepBtnDisabled,
-                    ]}
-                    disabled={busy || (parseInt(actionQty, 10) || 0) >= actionModal.maxQty}
-                    onPress={() => adjustActionQty(1)}
-                    haptic="selection"
-                    accessibilityLabel="Increase quantity"
-                  >
-                    <Ionicons name="add" size={20} color={COLORS.primaryDark} />
-                  </PressableScale>
-
-                  {actionModal.maxQty > 1 && (
-                    <PressableScale
-                      containerStyle={{ marginLeft: 'auto' }}
-                      style={s.allQtyChip}
-                      disabled={busy}
-                      onPress={() => setActionQty(String(actionModal.maxQty))}
-                      haptic="selection"
-                    >
-                      <Text style={s.allQtyChipText}>All {actionModal.maxQty}</Text>
-                    </PressableScale>
-                  )}
-                </View>
-
-                <View style={s.modalFooterRow}>
-                  <PressableScale
-                    style={s.modalCancelBtn}
-                    disabled={busy}
-                    onPress={() => setActionModal(null)}
-                    haptic="selection"
-                  >
-                    <Text style={s.modalCancelBtnText}>Cancel</Text>
-                  </PressableScale>
-                  <PressableScale
-                    style={[s.modalOkBtn, !canConfirmAction && { opacity: 0.5 }]}
-                    disabled={!canConfirmAction}
-                    onPress={confirmActionModal}
-                    haptic="light"
-                  >
-                    <Text style={s.modalPrimaryBtnText}>
-                      {busy ? 'Saving…' : 'OK'}
-                    </Text>
-                  </PressableScale>
-                </View>
-              </>
-            )}
+      <Modal visible={!!activityModal} transparent animationType="slide" onRequestClose={close}>
+        <KeyboardAvoidingView style={s.requestModalOverlay} behavior="padding" enabled={Platform.OS !== 'web'}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close cake details" />
+          <View style={[s.requestModalSheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+            <View style={s.requestModalHeader}>
+              <Text style={s.modalTitle}>Cake details</Text>
+              <Button onPress={close}>Close</Button>
+            </View>
+            {stale && <Text style={s.empty}>This batch changed. Close and reopen it to see the latest quantities.</Text>}
+            {activityModal && !stale && <BatchDetails row={latestRow} now={lastSync} busy={busy} submit={submit}
+              close={close} error={error} viewOrder={order => {
+                close();
+                navigation.navigate('Orders', { orderId: order._id });
+              }} />}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -764,6 +1024,137 @@ const row = { flexDirection: 'row', alignItems: 'center', justifyContent: 'space
 const input = { ...TYPE.body, color: COLORS.textPrimary, backgroundColor: COLORS.surface, paddingHorizontal: 14,
   minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border };
 const s = StyleSheet.create({
+  highlight: { borderColor: COLORS.primary, borderWidth: 2 },
+  liveCard: { flex: 1, padding: 0, overflow: 'hidden', gap: 0 },
+  liveImage: { width: '100%', aspectRatio: 1.4 },
+  liveImageFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primaryLight,
+  },
+  focusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 14,
+    marginTop: 4,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorderStrong,
+  },
+  focusIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  focusTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  focusTitle: {
+    ...TYPE.subhead,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  focusSub: {
+    ...TYPE.caption,
+    fontWeight: '500',
+    color: COLORS.textSecondary,
+    marginTop: 1,
+  },
+  focusClearBtn: {
+    minHeight: 34,
+    paddingHorizontal: 10,
+    borderRadius: 17,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  focusClearText: {
+    ...TYPE.caption,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  liveQty: { ...TYPE.headline, color: COLORS.primaryDark, position: 'absolute', right: 8, top: 8,
+    backgroundColor: COLORS.surface, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12 },
+  filtersWrap: {
+    flexShrink: 0,
+  },
+  filtersScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  filters: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  filterPill: {
+    position: 'relative',
+    minHeight: 36,
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  filterPillOn: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primary,
+  },
+  filterPillLabel: {
+    ...TYPE.footnote,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  filterPillLabelOn: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+  },
+  filterCountCircle: {
+    position: 'absolute',
+    top: -8,
+    right: -6,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterCountCircleOn: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  filterCountText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+    ...TYPE.tabular,
+  },
+  filterCountTextOn: {
+    color: COLORS.textWhite,
+  },
   screen: { flex: 1, backgroundColor: COLORS.background, position: 'relative' },
   ambientTop: {
     position: 'absolute',
@@ -783,14 +1174,198 @@ const s = StyleSheet.create({
     borderRadius: 120,
     backgroundColor: COLORS.ambientGold,
   },
+  segmentWrap: {
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    paddingBottom: 6,
+  },
+  segmentInner: {
+    padding: SEGMENT_PADDING,
+  },
+  segmentBar: {
+    flexDirection: 'row',
+    position: 'relative',
+    alignItems: 'center',
+  },
+  activeSegmentPill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: INNER_SEGMENT_RADIUS,
+    backgroundColor: 'rgba(255, 255, 255, 0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.95)',
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: INNER_SEGMENT_RADIUS,
+    gap: 5,
+    zIndex: 1,
+  },
+  segmentText: {
+    ...TYPE.caption,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  segmentTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+  },
+  segCountBadge: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 9,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segCountBadgeActive: {
+    backgroundColor: COLORS.primary,
+  },
+  segCountText: {
+    ...TYPE.tabular,
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+  },
+  segCountTextActive: {
+    color: COLORS.textWhite,
+  },
+  topControls: {
+    zIndex: 20,
+    backgroundColor: 'transparent',
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    paddingBottom: 6,
+    gap: 8,
+  },
+  searchGlass: {
+    flex: 1,
+  },
+  searchBar: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    ...TYPE.subhead,
+    color: COLORS.textPrimary,
+  },
+  filterGlassBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  filterGlassBtnActive: {
+    backgroundColor: 'rgba(62, 15, 141, 0.08)',
+  },
+  filterBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  filterBadgeText: {
+    ...TYPE.tabular,
+    fontSize: 9,
+    fontWeight: '800',
+    color: COLORS.textWhite,
+  },
+  requestBtn: {
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: 22,
+    backgroundColor: COLORS.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    ...SHADOWS.sm,
+  },
+  requestBtnText: {
+    ...TYPE.subhead,
+    fontWeight: '700',
+    color: COLORS.textWhite,
+  },
+  sheetResetBtn: {
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    backgroundColor: COLORS.surfaceAlt,
+    justifyContent: 'center',
+  },
+  sheetResetText: {
+    ...TYPE.caption,
+    color: COLORS.primaryDark,
+  },
+  sheetSection: {
+    marginBottom: 14,
+  },
+  sheetSectionLabel: {
+    ...TYPE.footnote,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+    marginBottom: 10,
+  },
+  sheetChipsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sheetChip: {
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+  },
+  sheetChipActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  sheetChipText: {
+    ...TYPE.subhead,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  sheetChipTextActive: {
+    color: COLORS.textWhite,
+  },
+  sheetApplyBtn: {
+    minHeight: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetApplyText: {
+    ...TYPE.headline,
+    color: COLORS.textWhite,
+  },
   row: { ...row, flexWrap: 'wrap' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  top: { ...row, paddingHorizontal: 18, paddingTop: 12 },
-  heading: { ...TYPE.title1, color: COLORS.textPrimary },
-  tabs: { gap: 8, paddingHorizontal: 18, paddingVertical: 12 },
-  tabChipInner: { minHeight: 38, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center' },
-  searchGlassInner: { minHeight: 44, paddingHorizontal: 14, justifyContent: 'center' },
-  searchGlassInput: { ...TYPE.body, color: COLORS.textPrimary },
   button: { justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.surfaceAlt,
     minHeight: 44, borderRadius: 16, paddingHorizontal: 13 },
   active: { backgroundColor: COLORS.primary },
@@ -827,55 +1402,15 @@ const s = StyleSheet.create({
     borderColor: COLORS.primaryBorder,
     ...SHADOWS.sm,
   },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  orderIdPill: {
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  orderIdPillText: {
-    ...TYPE.caption,
-    fontWeight: '800',
-    color: COLORS.primaryDark,
-    ...TYPE.tabular,
-  },
-  createdWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  createdText: {
-    ...TYPE.caption,
-    color: COLORS.textSecondary,
-    ...TYPE.tabular,
-  },
-  activityIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  singleActionBtn: {
-    width: '100%',
-  },
   option: { paddingVertical: 10, borderBottomWidth: 1, borderColor: COLORS.border },
   optionRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   name: { ...TYPE.headline, color: COLORS.textPrimary },
   amount: { ...TYPE.title2, ...TYPE.tabular, color: COLORS.primary },
   meta: { ...TYPE.footnote, marginTop: 2, color: COLORS.textSecondary },
-  stock: { marginTop: 4, gap: 5 },
   stockLine: { ...TYPE.subhead, ...TYPE.tabular, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, overflow: 'hidden' },
   available: { color: COLORS.success, backgroundColor: COLORS.successLight },
   reserved: { color: COLORS.warning, backgroundColor: COLORS.warningLight },
   deadline: { ...TYPE.subhead, marginTop: 2, color: COLORS.primaryDark },
-  event: { borderLeftWidth: 2, borderColor: COLORS.primaryBorderStrong, paddingLeft: 12 },
   dateLayerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -889,24 +1424,10 @@ const s = StyleSheet.create({
     marginTop: 6,
     marginBottom: 10,
   },
-  dateLayerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flex: 1,
-  },
   dateLayerTitle: {
     ...TYPE.subhead,
     fontWeight: '700',
     color: COLORS.primaryDark,
-  },
-  dateLayerCountPill: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
   },
   dateLayerCountText: {
     ...TYPE.caption,
@@ -915,28 +1436,78 @@ const s = StyleSheet.create({
   },
   empty: { ...TYPE.body, color: COLORS.textSecondary, textAlign: 'center', padding: 32 },
   error: { ...TYPE.body, color: COLORS.danger, paddingHorizontal: 18, marginTop: 8 },
-  modalOverlay: {
+  requestModalOverlay: {
     flex: 1,
     backgroundColor: COLORS.glass.scrim,
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
     alignItems: 'center',
-    padding: 20,
   },
-  modalCard: {
+  requestModalSheet: {
     width: '100%',
-    maxWidth: 390,
-    backgroundColor: COLORS.surface,
-    borderRadius: 24,
-    padding: 20,
+    maxWidth: 520,
+    maxHeight: '90%',
+    flexShrink: 1,
+    backgroundColor: COLORS.background,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
+    overflow: 'hidden',
     ...SHADOWS.lg,
   },
-  modalHeader: {
+  requestModalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  requestModalScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  actionCard: {
+    gap: 12,
+  },
+  requestModalScrollContent: {
+    flexGrow: 0,
+  },
+  modalSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 14,
+    minHeight: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  modalSearchInput: {
+    flex: 1,
+    ...TYPE.body,
+    color: COLORS.textPrimary,
+    paddingVertical: 8,
+  },
+  matchesBox: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  noMatchesText: {
+    ...TYPE.footnote,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+    paddingVertical: 14,
+  },
+  requestModalError: {
+    ...TYPE.footnote,
+    color: COLORS.danger,
   },
   modalTitle: {
     ...TYPE.title3,
@@ -950,91 +1521,6 @@ const s = StyleSheet.create({
     backgroundColor: COLORS.surfaceAlt,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  modalItemMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primarySoft,
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    gap: 12,
-    marginBottom: 14,
-  },
-  modalCakeName: {
-    ...TYPE.headline,
-    color: COLORS.textPrimary,
-  },
-  modalBadgesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  modalAvailableText: {
-    ...TYPE.caption,
-    color: COLORS.textSecondary,
-    ...TYPE.tabular,
-  },
-  activityScroll: {
-    maxHeight: 280,
-    marginBottom: 16,
-  },
-  activityEventItem: {
-    marginBottom: 12,
-  },
-  activityAction: {
-    ...TYPE.subhead,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  modalPrompt: {
-    ...TYPE.subhead,
-    color: COLORS.textSecondary,
-    marginBottom: 12,
-  },
-  qtyStepperRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 20,
-  },
-  qtyStepBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  qtyStepBtnDisabled: {
-    opacity: 0.45,
-  },
-  modalQtyInput: {
-    ...input,
-    ...TYPE.title3,
-    fontWeight: '800',
-    textAlign: 'center',
-    width: 72,
-    ...TYPE.tabular,
-  },
-  allQtyChip: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  allQtyChipText: {
-    ...TYPE.caption,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
   },
   modalFooterRow: {
     flexDirection: 'row',
@@ -1057,13 +1543,6 @@ const s = StyleSheet.create({
   },
   modalOkBtn: {
     flex: 1,
-    minHeight: 46,
-    borderRadius: 23,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalPrimaryBtn: {
     minHeight: 46,
     borderRadius: 23,
     backgroundColor: COLORS.primary,

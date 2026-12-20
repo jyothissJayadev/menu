@@ -1,15 +1,15 @@
+import { deliveryList } from '../productionBoard';
 // src/screens/OrdersScreen.jsx
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { FlatList } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,23 +27,14 @@ import { PressableScale } from '../components/PressableScale';
 
 const FILTER_TABS = [
   { key: 'all', label: 'All' },
-  { key: 'pending', label: 'Pending', countKey: 'pendingCount' },
-  { key: 'cooking', label: 'Cooking', countKey: 'cookingCount' },
+  { key: 'pending', label: 'To Make', countKey: 'pendingCount' },
+  { key: 'cooking', label: 'Making', countKey: 'cookingCount' },
   { key: 'ready', label: 'Ready', countKey: 'completedCount' },
-  { key: 'delivered', label: 'Delivered', countKey: 'deliveredCount' },
-  { key: 'cancelled', label: 'Cancelled' },
 ];
 
-const PICKUP_WINDOWS = [
-  { key: 'all', label: 'All pickups', icon: 'calendar-outline' },
-  { key: 'today', label: 'Today / ASAP', icon: 'flash-outline' },
-  { key: 'scheduled', label: 'Scheduled later', icon: 'time-outline' },
-];
-
-export const OrdersScreen = ({ embedded = false }) => {
+export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
   const {
-    orders,
-    stats,
+    orders, lastSync,
     loading,
     activeStatusFilter,
     setActiveStatusFilter,
@@ -58,12 +49,11 @@ export const OrdersScreen = ({ embedded = false }) => {
   const listTargetRef = useScreenBlurTarget();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [pickupFilter, setPickupFilter] = useState('all'); // 'all' | 'today' | 'scheduled'
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [draftStatus, setDraftStatus] = useState(activeStatusFilter);
-  const [draftPickup, setDraftPickup] = useState(pickupFilter);
 
-  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [localOrder, setSelectedOrder] = useState(null);
+  const selectedOrder = openId ? orders.find(o => o._id === openId) : localOrder;
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -80,23 +70,19 @@ export const OrdersScreen = ({ embedded = false }) => {
 
   const openFilterSheet = () => {
     setDraftStatus(activeStatusFilter);
-    setDraftPickup(pickupFilter);
     setFilterSheetOpen(true);
   };
 
   const applyFilterSheet = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setActiveStatusFilter(draftStatus);
-    setPickupFilter(draftPickup);
     setFilterSheetOpen(false);
   };
 
   const resetAllFilters = () => {
     Haptics.selectionAsync().catch(() => {});
     setDraftStatus('all');
-    setDraftPickup('all');
     setActiveStatusFilter('all');
-    setPickupFilter('all');
     setSearchQuery('');
     setFilterSheetOpen(false);
   };
@@ -109,23 +95,15 @@ export const OrdersScreen = ({ embedded = false }) => {
     setRefreshing(false);
   };
 
-  const activeFilterCount =
-    (activeStatusFilter !== 'all' ? 1 : 0) + (pickupFilter !== 'all' ? 1 : 0);
+  const activeFilterCount = activeStatusFilter !== 'all' ? 1 : 0;
 
   const filteredOrders = useMemo(() => {
-    return orders.filter((order) => {
+    return deliveryList(orders.filter((order) => {
       if (activeStatusFilter !== 'all' && order.status !== activeStatusFilter) {
         return false;
       }
 
-      if (pickupFilter === 'today') {
-        const isToday = !order.date || order.date === 'Today' || order.time === 'ASAP';
-        if (!isToday) return false;
-      } else if (pickupFilter === 'scheduled') {
-        const isToday = !order.date || order.date === 'Today' || order.time === 'ASAP';
-        if (isToday) return false;
-      }
-
+      if (['delivered', 'cancelled'].includes(order.status)) return false;
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         const matchesNo = (order.orderNo || '').toLowerCase().includes(query);
@@ -137,8 +115,8 @@ export const OrdersScreen = ({ embedded = false }) => {
       }
 
       return true;
-    });
-  }, [orders, activeStatusFilter, pickupFilter, searchQuery]);
+    }), lastSync);
+  }, [orders, activeStatusFilter, searchQuery, lastSync]);
 
   const bottomListClearance = 104 + Math.max(insets.bottom, 12);
 
@@ -215,72 +193,24 @@ export const OrdersScreen = ({ embedded = false }) => {
               <Text style={styles.newOrderBtnText}>New</Text>
             </PressableScale>
           </View>
-
-          <View style={styles.tabsContainer}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tabsScroll}
-            >
-              {FILTER_TABS.slice(0, 5).map((tab) => {
-                const isActive = activeStatusFilter === tab.key;
-                const count = tab.countKey ? stats[tab.countKey] : orders.length;
-
-                return (
-                  <PressableScale
-                    key={tab.key}
-                    onPress={() => setActiveStatusFilter(tab.key)}
-                    haptic="selection"
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: isActive }}
-                  >
-                    <LiquidGlassSurface
-                      radius={20}
-                      intensity={isActive ? 74 : 58}
-                      tone={isActive ? 'dark' : 'light'}
-                      blurTarget={null}
-                      elevated={!isActive}
-                      contentStyle={[
-                        styles.tabChipInner,
-                        isActive && styles.tabChipInnerActive,
-                      ]}
-                    >
-                      <Text style={[styles.tabText, isActive && styles.tabTextActive]}>
-                        {tab.label}
-                      </Text>
-                      {count > 0 && (
-                        <View
-                          style={[
-                            styles.tabCountBadge,
-                            isActive && styles.tabCountBadgeActive,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.tabCountText,
-                              isActive && styles.tabCountTextActive,
-                            ]}
-                          >
-                            {count}
-                          </Text>
-                        </View>
-                      )}
-                    </LiquidGlassSurface>
-                  </PressableScale>
-                );
-              })}
-            </ScrollView>
-          </View>
         </View>
 
         {/* Scrollable Cards Layer clipped cleanly below the top controls */}
         <BlurTargetView ref={listTargetRef} style={styles.listFrame}>
           <FlatList
             data={loading && orders.length === 0 ? [] : filteredOrders}
-            keyExtractor={(item) => item._id}
-            renderItem={({ item }) => (
-              <OrderCard order={item} onPress={() => setSelectedOrder(item)} />
-            )}
+            keyExtractor={({ order }) => order._id}
+            renderItem={({ item, index }) => {
+              const { group, order } = item;
+              return (
+                <View>
+                  {(!index || group !== filteredOrders[index - 1].group) && (
+                    <Text style={{ ...TYPE.subhead, color: COLORS.textSecondary, marginVertical: 10 }}>{group}</Text>
+                  )}
+                  <OrderCard order={order} onPress={() => setSelectedOrder(order)} />
+                </View>
+              );
+            }}
             contentContainerStyle={[
               styles.listContent,
               { paddingBottom: bottomListClearance },
@@ -293,11 +223,7 @@ export const OrdersScreen = ({ embedded = false }) => {
                 {filteredOrders.length} {filteredOrders.length === 1 ? 'order' : 'orders'}
               </Text>
             </View>
-            {pickupFilter !== 'all' && (
-              <Text style={styles.activeFilterNote}>
-                Showing {pickupFilter === 'today' ? 'Today / ASAP' : 'Scheduled'} pickups
-              </Text>
-            )}
+            {activeStatusFilter !== 'all' && <Text style={styles.activeFilterNote}>{activeStatusFilter}</Text>}
           </View>
         }
         refreshControl={
@@ -361,7 +287,7 @@ export const OrdersScreen = ({ embedded = false }) => {
               </Text>
               <Text style={styles.emptySubtitle}>
                 {activeFilterCount > 0 || searchQuery.trim()
-                  ? 'Clear or adjust your status and pickup filters to see all studio orders.'
+                  ? 'Clear the search or status filter to see all active orders.'
                   : 'Customer pickup orders from the web menu will appear here automatically.'}
               </Text>
               <View style={styles.emptyActionsRow}>
@@ -395,15 +321,14 @@ export const OrdersScreen = ({ embedded = false }) => {
         visible={filterSheetOpen}
         onClose={() => setFilterSheetOpen(false)}
         title="Filter orders"
-        subtitle="Narrow by kitchen stage or pickup slot"
+        subtitle="Filter by kitchen stage"
         maxHeightRatio={0.68}
         headerRight={
-          (draftStatus !== 'all' || draftPickup !== 'all') ? (
+          draftStatus !== 'all' ? (
             <PressableScale
               onPress={() => {
                 Haptics.selectionAsync().catch(() => {});
                 setDraftStatus('all');
-                setDraftPickup('all');
               }}
               haptic="selection"
               style={styles.sheetResetBtn}
@@ -444,40 +369,15 @@ export const OrdersScreen = ({ embedded = false }) => {
           </View>
         </View>
 
-        <View style={styles.sheetSection}>
-          <Text style={styles.sheetSectionLabel}>Pickup window</Text>
-          <View style={styles.pickupList}>
-            {PICKUP_WINDOWS.map((win) => {
-              const selected = draftPickup === win.key;
-              return (
-                <PressableScale
-                  key={win.key}
-                  onPress={() => setDraftPickup(win.key)}
-                  haptic="selection"
-                  style={[styles.pickupOption, selected && styles.pickupOptionActive]}
-                >
-                  <Ionicons
-                    name={win.icon}
-                    size={17}
-                    color={selected ? COLORS.primary : COLORS.textSecondary}
-                  />
-                  <Text style={[styles.pickupText, selected && styles.pickupTextActive]}>
-                    {win.label}
-                  </Text>
-                  {selected && (
-                    <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />
-                  )}
-                </PressableScale>
-              );
-            })}
-          </View>
-        </View>
       </LiquidFilterSheet>
 
       <OrderDetailModal
         order={orders.find((order) => order._id === selectedOrder?._id) || selectedOrder}
         visible={Boolean(selectedOrder)}
-        onClose={() => setSelectedOrder(null)}
+        onClose={() => {
+          setSelectedOrder(null);
+          if (openId) navigation.setParams({ orderId: null });
+        }}
         onEdit={openEditOrderModal}
       />
 
@@ -573,51 +473,6 @@ const styles = StyleSheet.create({
   newOrderBtnText: {
     ...TYPE.subhead,
     fontWeight: '700',
-    color: COLORS.textWhite,
-  },
-  tabsContainer: {
-    paddingVertical: 6,
-  },
-  tabsScroll: {
-    paddingHorizontal: 14,
-    gap: 8,
-  },
-  tabChipInner: {
-    minHeight: 38,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  tabChipInnerActive: {
-    backgroundColor: 'transparent',
-  },
-  tabText: {
-    ...TYPE.caption,
-    color: COLORS.textSecondary,
-  },
-  tabTextActive: {
-    color: COLORS.textWhite,
-  },
-  tabCountBadge: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    minWidth: 20,
-    alignItems: 'center',
-  },
-  tabCountBadgeActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-  },
-  tabCountText: {
-    ...TYPE.tabular,
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-  },
-  tabCountTextActive: {
     color: COLORS.textWhite,
   },
   listContent: {
@@ -822,34 +677,6 @@ const styles = StyleSheet.create({
   },
   sheetChipTextActive: {
     color: COLORS.textWhite,
-  },
-  pickupList: {
-    gap: 8,
-  },
-  pickupOption: {
-    minHeight: 48,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  pickupOptionActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primarySoft,
-  },
-  pickupText: {
-    flex: 1,
-    ...TYPE.subhead,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  pickupTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: '700',
   },
   sheetApplyBtn: {
     minHeight: 48,
