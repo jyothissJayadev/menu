@@ -1,7 +1,7 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends
 
-from ..common import response, fail
+from ..common import now, response, fail
 from ..middleware.auth import require_permission
 from ..middleware.request_body import read_body
 from ..models.database import db
@@ -244,5 +244,69 @@ def transfer(body=Depends(read_body), database=Depends(db), user=Depends(staff))
                     break
             writes.append(("kitchen", b))
         return {"qty": total, "location": target}, writes
+
+    return response(atomic(database, commit))
+
+
+@router.patch("/{identifier}/review")
+def review_override(identifier: str, body=Depends(read_body), database=Depends(db), user=Depends(making)):
+    resolution = body.get("resolution")
+    if resolution not in ("approve", "link_other"):
+        fail(400, "Choose approve or link_other.")
+
+    def commit():
+        b = database.kitchen.find_one({"_id": order_id(identifier)})
+        if not b or b["revision"] != body.get("revision"):
+            fail(409, "Batch changed. Refresh and try again.")
+        if not b.get("needsReview"):
+            fail(409, "This item has already been reviewed.")
+        writes = []
+        shop_loc = b.get("location", "main")
+        other_loc = "new" if shop_loc == "main" else "main"
+        if resolution == "link_other":
+            needed = int(b.get("quantity") or 0)
+            sources = list(
+                database.kitchen.find({
+                    "_id": {"$ne": b["_id"]},
+                    "itemId": b["itemId"],
+                    "variant": b.get("variant", ""),
+                    "available": {"$gt": 0},
+                }).sort("_id", 1)
+            )
+            matching = [s for s in sources if s.get("location", "main") == other_loc]
+            if sum(s["available"] for s in matching) < needed:
+                other_name = "New" if other_loc == "new" else "Main"
+                fail(409, f"Not enough available stock in {other_name} chiller to deduct.")
+            left = needed
+            for src in matching:
+                take = min(left, src["available"])
+                if not take:
+                    continue
+                move(src, "available", "transferred", take, user,
+                     destination=shop_loc, shopFrom=other_loc,
+                     reason=f"Linked override {b.get('orderNo') or ''}".strip(),
+                     destinationBatch=b["_id"])
+                writes.append(("kitchen", src))
+                left -= take
+                if not left:
+                    break
+            b.update(
+                needsReview=False,
+                reviewResolution="linked",
+                linkedFromShop=other_loc,
+                reviewedBy=user["name"],
+                reviewedAt=now(),
+            )
+            b["history"].append(event(user, "Override linked", qty=needed, shopFrom=other_loc, orderNo=b.get("orderNo")))
+        else:
+            b.update(
+                needsReview=False,
+                reviewResolution="approved",
+                reviewedBy=user["name"],
+                reviewedAt=now(),
+            )
+            b["history"].append(event(user, "Override approved", qty=b.get("quantity", 1), orderNo=b.get("orderNo")))
+        writes.append(("kitchen", b))
+        return b, writes
 
     return response(atomic(database, commit))

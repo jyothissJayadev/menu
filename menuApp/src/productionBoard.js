@@ -249,6 +249,23 @@ export function productionBoard(batches, orders) {
         stage: 'history', at: Date.parse(e.at), by: e.by, qty: 0, reverted: e.qty,
         cancelled: true, requestCancelled: e.requestCancelled, orderNo: e.orderNo, exits: [], stock: {} });
     }
+    if (batch.needsReview) {
+      history.push({
+        id: batch._id + '/review',
+        batch,
+        order,
+        stage: 'history',
+        needsReview: true,
+        overrideReason: batch.overrideReason,
+        recordedByName: batch.recordedByName,
+        at: Date.parse(batch.createdAt),
+        by: batch.recordedByName,
+        qty: batch.quantity,
+        orderNo: batch.orderNo,
+        exits: [],
+        stock: {},
+      });
+    }
     const lots = completedLots(batch);
     for (const lot of lots) {
       history.push({ ...lot, id: batch._id + '/' + lot.index, batch, order, stage: 'history' });

@@ -108,7 +108,7 @@ def schedule(order):
     return f'{order.get("date", "")} {order.get("time", "")}'.strip()
 
 
-def reconcile(db, order, user, action, target=None, use_stock=True, choices=None, **details):
+def reconcile(db, order, user, action, target=None, use_stock=True, choices=None, stock_override=None, **details):
     """Keep existing allocations and work in progress when editing quantities."""
     oid = order["_id"]
     ref = str(oid)
@@ -256,7 +256,21 @@ def reconcile(db, order, user, action, target=None, use_stock=True, choices=None
         n = required.pop(key(line), 0)
         if n:
             if takeaway:
-                fail(409, f'Insufficient stock for {line["name"]}. Choose scheduled pickup.')
+                if not stock_override:
+                    fail(409, f'Insufficient stock for {line["name"]}. Choose scheduled pickup.')
+                b = batch(line, n, user, order)
+                b.update(
+                    needsReview=True,
+                    overrideReason=stock_override,
+                    recordedByName=user["name"],
+                    recordedById=user["id"],
+                )
+                move(b, "pending", "reserved", n, user, order, reason=stock_override)
+                b["history"].append(event(user, "Stock override", qty=n, orderNo=order["orderNo"], reason=stock_override))
+                order["stockOverride"] = stock_override
+                batches.append(b)
+                changed[b["_id"]] = b
+                continue
             b = batch(line, n, user, order)
             b["pickup"] = schedule(order)
             batches.append(b)

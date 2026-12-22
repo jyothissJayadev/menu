@@ -91,6 +91,9 @@ def order_response(order, user, status=200):
     return response(order, status)
 
 
+STOCK_OVERRIDE_REASONS = frozenset({"Missing in Main", "Missing in New", "Wrong weight logged", "Extra bake"})
+
+
 def save_order(body, database, staff=False):
     if not isinstance(body.get("items"), list) or not body["items"]:
         fail(400, "No items provided in order")
@@ -146,6 +149,14 @@ def save_order(body, database, staff=False):
     use_stock = not template["notes"].strip()
     if staff and type(body.get("useStock")) is bool:
         use_stock = body["useStock"]
+    stock_override = None
+    if staff and body.get("stockOverride"):
+        raw_override = body.get("stockOverride")
+        if not isinstance(raw_override, str) or raw_override.strip() not in STOCK_OVERRIDE_REASONS:
+            fail(400, "Choose a valid stock override reason.")
+        if mode == "scheduled" or (mode == "pickup" and template["time"] != "ASAP"):
+            fail(400, "Stock override is only for takeaway orders.")
+        stock_override = raw_override.strip()
 
     def create():
         if token:
@@ -154,6 +165,7 @@ def save_order(body, database, staff=False):
                 return duplicate, []
         return reconcile(database, template.copy(), user, "Created",
                          use_stock=use_stock, initial=template,
+                         stock_override=stock_override,
                          choices={key(i): raw["useExisting"] for i, raw in zip(items, body["items"])
                                   if isinstance(raw.get("useExisting"), bool)})
     saved = atomic(database, create)

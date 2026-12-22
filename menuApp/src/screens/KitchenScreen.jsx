@@ -38,17 +38,19 @@ import { KitchenRequestModal } from '../components/KitchenRequestModal';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 import { LiquidFilterSheet } from '../components/LiquidFilterSheet';
 import { PressableScale } from '../components/PressableScale';
-import { resolveMediaUrl, saveBatch } from '../services/api';
+import { resolveMediaUrl, reviewBatchOverride, saveBatch } from '../services/api';
 
 const filters = {
   baking: ['All', 'Orders', 'Display'],
   live: ['All', 'Available', 'Orders'],
-  history: ['All', 'Orders', 'Display', 'Cancelled', 'Transfers'],
+  history: ['All', 'Needs review', 'Orders', 'Display', 'Cancelled', 'Transfers'],
 };
 function matchesStageFilter(row, stageName, option) {
+  if (option === 'Needs review') return Boolean(row.needsReview);
   if (option === 'Transfers') return Boolean(row.transfer);
   if (row.transfer) return false;
   if (option === 'All') return true;
+  if (row.needsReview) return false;
   if (option === 'Orders') {
     return stageName === 'live' ? row.stage === 'reserved' : Boolean(row.batch.orderId || (row.cancelled && !row.requestCancelled));
   }
@@ -97,15 +99,37 @@ function DatedStatus({ row, now }) {
   );
 }
 
-function Quantity({ max, qty, change }) {
+function Quantity({ max, qty, change, showPresets = false }) {
   if (max < 2) return null;
   return (
-    <View style={s.row}>
-      <Text style={s.meta}>Quantity</Text>
-      <View style={s.row}>
-        <Button disabled={qty <= 1} onPress={() => change(qty - 1)}>−</Button>
-        <Text style={s.name}>{qty} / {max}</Text>
-        <Button disabled={qty >= max} onPress={() => change(qty + 1)}>+</Button>
+    <View style={s.qtyRow}>
+      <Text style={s.qtyLabel}>Quantity</Text>
+      <View style={s.qtyControls}>
+        {showPresets && (
+          <View style={s.qtyPresets}>
+            <PressableScale
+              style={[s.qtyPresetBtn, qty === 1 && s.qtyPresetBtnActive]}
+              haptic="selection"
+              onPress={() => change(1)}
+              accessibilityLabel="Select 1 cake"
+            >
+              <Text style={[s.qtyPresetText, qty === 1 && s.qtyPresetTextActive]}>1</Text>
+            </PressableScale>
+            <PressableScale
+              style={[s.qtyPresetBtn, qty === max && s.qtyPresetBtnActive]}
+              haptic="selection"
+              onPress={() => change(max)}
+              accessibilityLabel={`Select all ${max} cakes`}
+            >
+              <Text style={[s.qtyPresetText, qty === max && s.qtyPresetTextActive]}>All</Text>
+            </PressableScale>
+          </View>
+        )}
+        <View style={s.qtyStepper}>
+          <Button disabled={qty <= 1} onPress={() => change(qty - 1)}>−</Button>
+          <Text style={s.qtyCount}>{qty} / {max}</Text>
+          <Button disabled={qty >= max} onPress={() => change(qty + 1)}>+</Button>
+        </View>
       </View>
     </View>
   );
@@ -149,7 +173,7 @@ function BakingCard({ row, uri, now, busy, submit, open, focused }) {
   );
 }
 
-function LiveCard({ row, uri, open, focused, now }) {
+function LiveCard({ row, uri, price, open, focused }) {
   const reserved = row.stage === 'reserved';
   return (
     <Pressable accessibilityRole="button" onPress={open} style={[s.ticket, s.liveCard, focused && s.highlight]}>
@@ -165,7 +189,12 @@ function LiveCard({ row, uri, open, focused, now }) {
       </View>
       <View style={{ padding: 10, gap: 3 }}>
         <Text style={s.name}>{row.batch.name}</Text>
-        <Text style={s.meta}>{row.batch.variant || 'Standard'} · {age(row.at, now)} in chiller</Text>
+        <View style={s.liveMetaRow}>
+          <Text style={s.meta}>{row.batch.variant || 'Standard'}</Text>
+          {price != null && (
+            <Text style={s.livePrice}>₹{price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</Text>
+          )}
+        </View>
         <Text style={[s.stockLine, reserved ? s.reserved : s.available]}>
           {reserved ? orderTag(row.order) + ' · Reserved' : 'Available'}
         </Text>
@@ -176,6 +205,7 @@ function LiveCard({ row, uri, open, focused, now }) {
 }
 
 function historySummary(row) {
+  if (row.needsReview) return `${row.overrideReason || 'Stock override'} · ${row.recordedByName || 'Staff'}`;
   if (row.transfer) return row.transfer + ' · ' + row.by;
   if (row.requestCancelled) return 'Request cancelled ×' + row.reverted;
   if (row.cancelled) return 'Order cancelled ×' + row.reverted;
@@ -190,12 +220,14 @@ function historySummary(row) {
   return Object.entries(totals).map(([name, n]) => name + ' ×' + n).join(' · ');
 }
 
-function BatchDetails({ row, staffOnly, cancelQty, busy, submit, close, viewOrder, now, error }) {
+function BatchDetails({ row, staffOnly, cancelQty, busy, submit, review, close, viewOrder, now, error }) {
   const [action, setAction] = useState(cancelQty ? 'cancel' : '');
   const [reason, setReason] = useState('');
-  const [qty, setQty] = useState(cancelQty || row.qty);
+  const [qty, setQty] = useState(cancelQty || 1);
   const { batch, stage, order } = row;
   const live = ['available', 'reserved'].includes(stage);
+  const canAdjustQty = row.qty >= 2 && ((!staffOnly && (live || stage === 'cooking')) || stage === 'available');
+  const qtySuffix = row.qty >= 2 ? ` ×${qty}` : '';
   const revert = stage === 'cooking' ? 'Undo start' : 'Back to Making';
   const started = batch.history?.find(e => e.action === 'pending → cooking');
   const duration = started && Math.round((row.at - Date.parse(started.at)) / 60000);
@@ -215,8 +247,38 @@ function BatchDetails({ row, staffOnly, cancelQty, busy, submit, close, viewOrde
       <Text style={s.name}>{label(batch)} · ×{row.qty || row.reverted || row.moved}</Text>
       {!action && (
         <>
-          {live && <Text style={s.deadline}>{batch.location === 'new' ? 'New' : 'Main'} chiller · {age(row.at, now)}</Text>}
-          {(live || stage === 'history') && (
+          {batch.needsReview && !staffOnly && (
+            <View style={s.reviewBox}>
+              <Text style={s.reviewTitle}>Needs manager review</Text>
+              <Text style={s.reviewSub}>
+                Sold without chiller stock in {batch.location === 'new' ? 'New' : 'Main'} shop
+                {batch.recordedByName ? ` by ${batch.recordedByName}` : ''}
+                {batch.overrideReason ? ` · ${batch.overrideReason}` : ''}
+              </Text>
+              <View style={s.modalFooterRow}>
+                <PressableScale
+                  style={[s.modalCancelBtn, busy && { opacity: 0.5 }]}
+                  disabled={busy}
+                  haptic="selection"
+                  onPress={() => review(batch, 'link_other')}
+                >
+                  <Text style={s.modalCancelBtnText}>
+                    Deduct from {batch.location === 'new' ? 'Main' : 'New'}
+                  </Text>
+                </PressableScale>
+                <PressableScale
+                  style={[s.modalOkBtn, { flex: 1.2 }, busy && { opacity: 0.5 }]}
+                  disabled={busy}
+                  haptic="light"
+                  onPress={() => review(batch, 'approve')}
+                >
+                  <Text style={s.modalPrimaryBtnText}>Approve as extra</Text>
+                </PressableScale>
+              </View>
+            </View>
+          )}
+          {live && <Text style={s.deadline}>{batch.location === 'new' ? 'New' : 'Main'} chiller · {age(row.at, now)} in chiller</Text>}
+          {(live || (stage === 'history' && !row.needsReview)) && (
             <Text style={s.meta}>{row.transfer ? 'Transferred' : row.cancelled ? 'Cancelled' : 'Ready'} {stamp(row.at)}{row.by ? ' by ' + row.by : ''}
               {!row.transfer && !row.cancelled && duration >= 0 && started ? ' · ' + duration + ' min from first start' : ''}
             </Text>
@@ -233,15 +295,20 @@ function BatchDetails({ row, staffOnly, cancelQty, busy, submit, close, viewOrde
               <Button active onPress={() => viewOrder(order)}>View Order</Button>
             </View>
           )}
-          {!staffOnly && (live || stage === 'cooking') && (
-            <Button disabled={busy} onPress={() => setAction('revert')}>{revert}</Button>
+          {canAdjustQty && (
+            <View style={s.qtyCard}>
+              <Quantity max={row.qty} qty={qty} change={setQty} showPresets />
+            </View>
           )}
-          {stage === 'available' && <Button disabled={busy} onPress={() => setAction('remove')}>Remove from display</Button>}
+          {!staffOnly && (live || stage === 'cooking') && (
+            <Button disabled={busy} onPress={() => setAction('revert')}>{revert}{qtySuffix}</Button>
+          )}
+          {stage === 'available' && <Button disabled={busy} onPress={() => setAction('remove')}>Remove from display{qtySuffix}</Button>}
         </>
       )}
       {!!action && (
         <View style={s.actionCard}>
-          <Quantity max={row.qty} qty={qty} change={setQty} />
+          <Quantity max={row.qty} qty={qty} change={setQty} showPresets />
           {action === 'remove' && (
             <View style={s.wrap}>
               {['Expired', 'Damaged', 'Other'].map(option => (
@@ -390,6 +457,23 @@ export const KitchenScreen = ({ route, navigation }) => {
     const item = itemById.get(String(b?.itemId));
     return resolveMediaUrl(b?.image || item?.image || item?.imageUrls?.[0]);
   };
+  const getBatchPrice = (b) => {
+    const item = itemById.get(String(b?.itemId));
+    if (!item) return null;
+    const variantName = (b?.variant || '').trim().toLowerCase();
+    if (Array.isArray(item.variants) && item.variants.length > 0 && variantName) {
+      const match = item.variants.find(
+        (v) => String(v.weight || '').trim().toLowerCase() === variantName
+      );
+      if (match) {
+        const value = Number(match.offerPrice || match.price);
+        return Number.isFinite(value) && value > 0 ? value : null;
+      }
+    }
+    const singleOffer = Boolean(item.offer) && Boolean(item.offerPrice);
+    const fallback = Number(singleOffer ? item.offerPrice : item.price);
+    return Number.isFinite(fallback) && fallback > 0 ? fallback : null;
+  };
   const [focusId, setFocusId] = useState(null);
   const [filter, setFilter] = useState('All');
   const [expanded, setExpanded] = useState({});
@@ -504,6 +588,29 @@ export const KitchenScreen = ({ route, navigation }) => {
     setFilterSheetOpen(false);
   };
 
+  const reviewItems = useMemo(() => board.history.filter(r => r.needsReview), [board.history]);
+  const handleReview = async (batch, resolution) => {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await reviewBatchOverride(batch._id, { resolution, revision: batch.revision });
+      showToast(
+        resolution === 'link_other'
+          ? `Linked & deducted from ${batch.location === 'new' ? 'Main' : 'New'}`
+          : 'Override approved'
+      );
+      close();
+    } catch (err) {
+      setError(err.message || 'Could not review override.');
+      showToast(err.message || 'Could not review override', 'error');
+    } finally {
+      await refreshBoard();
+      saving.current = false;
+      setBusy(false);
+    }
+  };
   const activeFilterCount = filter !== 'All' ? 1 : 0;
 
   const latestRow = activityModal && board[stage].find(row => row.id === activityModal.id);
@@ -587,6 +694,17 @@ export const KitchenScreen = ({ route, navigation }) => {
         <View pointerEvents="none" style={s.ambientBottom} />
 
       <Header />
+      {!staffOnly && reviewItems.length > 0 && !(stage === 'history' && filter === 'Needs review') && (
+        <Pressable accessibilityRole="button" onPress={() => {
+          switchTab('history');
+          setFilter('Needs review');
+          setDraftFilter('Needs review');
+        }} style={s.reviewBanner}>
+          <Text style={s.reviewBannerText}>
+            {reviewItems.length} unverified {reviewItems.length === 1 ? 'sale needs' : 'sales need'} review · View →
+          </Text>
+        </Pressable>
+      )}
       {!staffOnly && recent.length > 0 && !(stage === 'history' && filter === 'Cancelled') && (
         <Pressable accessibilityRole="button" onPress={() => {
           switchTab('history');
@@ -828,31 +946,57 @@ export const KitchenScreen = ({ route, navigation }) => {
                 if (Array.isArray(item)) return (
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     {item.map((r, idx) => r
-                      ? <LiveCard key={r.id} row={r} now={lastSync} uri={getBatchImageUri(r.batch)} open={() => open(r)} focused={!!focusId} />
+                      ? <LiveCard key={r.id} row={r} price={getBatchPrice(r.batch)} uri={getBatchImageUri(r.batch)} open={() => open(r)} focused={!!focusId} />
                       : <View key={idx} style={{ flex: 1 }} />)}
                   </View>
                 );
                 if (stage === 'history') {
                   const isCancelled = Boolean(item.cancelled);
+                  const isReview = Boolean(item.needsReview);
                   const displayQty = item.qty || item.reverted || item.moved || 0;
                   return (
                     <Pressable
-                      style={[s.ticket, s.ticketHeader, isCancelled && s.cancelledTicket]}
+                      style={[
+                        s.ticket,
+                        s.ticketHeader,
+                        isCancelled && s.cancelledTicket,
+                        isReview && s.reviewTicket,
+                      ]}
                       accessibilityRole="button"
                       onPress={() => open(item)}
                     >
                       <CakeThumb uri={getBatchImageUri(item.batch)} />
                       <View style={{ flex: 1, gap: 3 }}>
                         <Text style={s.name}>{label(item.batch)}</Text>
-                        <Text style={[s.meta, isCancelled && { color: COLORS.danger, fontWeight: '700' }]}>
-                          {item.transfer ? 'Transferred' : (item.orderNo || orderTag(item.order)) + ' · ' + (isCancelled ? 'Cancelled' : 'Ready')} {timeLabel(item.at)}
+                        <Text
+                          style={[
+                            s.meta,
+                            isCancelled && { color: COLORS.danger, fontWeight: '700' },
+                            isReview && { color: COLORS.warning, fontWeight: '700' },
+                          ]}
+                        >
+                          {isReview
+                            ? `${item.orderNo || orderTag(item.order)} · Needs review ${timeLabel(item.at)}`
+                            : `${item.transfer ? 'Transferred' : (item.orderNo || orderTag(item.order)) + ' · ' + (isCancelled ? 'Cancelled' : 'Ready')} ${timeLabel(item.at)}`}
                         </Text>
-                        <Text style={[s.deadline, isCancelled && { color: COLORS.danger }]}>
+                        <Text
+                          style={[
+                            s.deadline,
+                            isCancelled && { color: COLORS.danger },
+                            isReview && { color: COLORS.warning },
+                          ]}
+                        >
                           {historySummary(item)}
                         </Text>
                       </View>
                       {!!displayQty && (
-                        <Text style={[s.amount, isCancelled && { color: COLORS.danger }]}>
+                        <Text
+                          style={[
+                            s.amount,
+                            isCancelled && { color: COLORS.danger },
+                            isReview && { color: COLORS.warning },
+                          ]}
+                        >
                           ×{displayQty}
                         </Text>
                       )}
@@ -940,7 +1084,7 @@ export const KitchenScreen = ({ route, navigation }) => {
               <Button onPress={close}>Close</Button>
             </View>
             {stale && <Text style={s.empty}>This batch changed. Close and reopen it to see the latest quantities.</Text>}
-            {activityModal && !stale && <BatchDetails staffOnly={staffOnly} cancelQty={activityModal.cancelQty} row={latestRow} now={lastSync} busy={busy} submit={submit}
+            {activityModal && !stale && <BatchDetails staffOnly={staffOnly} cancelQty={activityModal.cancelQty} row={latestRow} now={lastSync} busy={busy} submit={submit} review={handleReview}
               close={close} error={error} viewOrder={order => {
                 close();
                 navigation.navigate('Orders', { orderId: order._id });
@@ -1020,6 +1164,8 @@ const s = StyleSheet.create({
   },
   liveQty: { ...TYPE.headline, color: COLORS.primaryDark, position: 'absolute', right: 8, top: 8,
     backgroundColor: COLORS.surface, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12 },
+  liveMetaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  livePrice: { ...TYPE.footnote, fontWeight: '800', color: COLORS.primaryDark, ...TYPE.tabular },
   filtersWrap: {
     flexShrink: 0,
   },
@@ -1316,12 +1462,115 @@ const s = StyleSheet.create({
   form: { padding: 18, gap: 14 },
   input,
   qty: { ...input, ...TYPE.headline, textAlign: 'center', width: 66 },
+  qtyCard: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  qtyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  qtyLabel: {
+    ...TYPE.footnote,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  qtyControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  qtyPresets: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  qtyPresetBtn: {
+    minHeight: 34,
+    paddingHorizontal: 11,
+    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  qtyPresetBtnActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primaryDark,
+  },
+  qtyPresetText: {
+    ...TYPE.caption,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  qtyPresetTextActive: {
+    color: COLORS.textWhite,
+  },
+  qtyStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  qtyCount: {
+    ...TYPE.subhead,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    minWidth: 40,
+    textAlign: 'center',
+    ...TYPE.tabular,
+  },
   ticket: { padding: 16, borderRadius: 18, backgroundColor: COLORS.surface, gap: 10, marginBottom: 10, borderWidth: 1, borderColor: COLORS.borderLight, ...SHADOWS.sm },
   cancelledTicket: {
     backgroundColor: '#FFF7F7',
     borderColor: COLORS.dangerBorder,
     borderLeftWidth: 4,
     borderLeftColor: COLORS.danger,
+  },
+  reviewBanner: {
+    marginHorizontal: 16,
+    marginBottom: 4,
+    padding: 11,
+    backgroundColor: COLORS.warningLight,
+    borderWidth: 1,
+    borderColor: '#F5DFAA',
+    borderRadius: 12,
+  },
+  reviewBannerText: {
+    ...TYPE.footnote,
+    color: COLORS.warning,
+    fontWeight: '700',
+  },
+  reviewTicket: {
+    backgroundColor: '#FFFDF5',
+    borderColor: '#F5DFAA',
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.warning,
+  },
+  reviewBox: {
+    gap: 8,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: COLORS.warningLight,
+    borderWidth: 1,
+    borderColor: '#F5DFAA',
+  },
+  reviewTitle: {
+    ...TYPE.subhead,
+    fontWeight: '800',
+    color: COLORS.warning,
+  },
+  reviewSub: {
+    ...TYPE.footnote,
+    color: COLORS.textSecondary,
   },
   cancelledPill: {
     flexDirection: 'row',

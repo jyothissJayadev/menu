@@ -610,6 +610,12 @@ export function transferStock(from, items) {
   });
 }
 
+export function reviewBatchOverride(id, payload) {
+  return apiRequest(`/kitchen/${id}/review`, {
+    method: 'PATCH', body: JSON.stringify(payload),
+  });
+}
+
 function rememberProfile(profile) {
   if (profile.id !== staffUser?.id || (profile.shopRevision || 0) >= (staffUser?.shopRevision || 0)) {
     staffUser = profile;

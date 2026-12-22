@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
-import { resolveMediaUrl } from '../services/api';
+import { resolveMediaUrl, transferStock } from '../services/api';
 import { OrderItemDetailModal } from './OrderItemDetailModal';
 import { BookingDateTimeModal } from './BookingDateTimeModal';
 import { CountryCodePicker } from './CountryCodePicker';
@@ -259,12 +259,18 @@ function CustomCakeForm({ onAdd }) {
 }
 
 const OrderForm = ({ visible, onClose, editingOrder = null }) => {
-  const { currentUser, items, shop, stock: lookupStock, batches, categories, createNewOrder, updateOrderDetails } = useApp();
+  const { currentUser, items, shop, stock: lookupStock, batches, categories, createNewOrder, updateOrderDetails, refreshBoard } = useApp();
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   const isEditing = Boolean(editingOrder);
   const [location] = useState(() => isEditing ? editingOrder.location || 'main' : shop);
+  const otherShop = location === 'main' ? 'new' : 'main';
+  const thisShopLabel = location === 'new' ? 'New' : 'Main';
+  const otherShopLabel = otherShop === 'new' ? 'New' : 'Main';
   const stock = useMemo(() => (id, variant) => lookupStock(id, variant, location), [lookupStock, location]);
+  const otherStock = useMemo(() => (id, variant) => lookupStock(id, variant, otherShop), [lookupStock, otherShop]);
+  const [stockOverrideReason, setStockOverrideReason] = useState('');
+  const [transferringKey, setTransferringKey] = useState('');
 
   const orderDate = editingOrder?.date?.trim() || '';
   const orderTime = editingOrder?.time?.trim() || '';
@@ -335,9 +341,18 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       ? sum + b.pending + b.cooking : sum, 0);
   const canReuse = line => stock(line.originalItemId, line.variant || '') + bakingCount(line) > 0;
   const checked = line => canReuse(line) && (choices[line.id] ?? (!isEditing && !notes.trim()));
-  const canTakeAway = () => {
+  const shortTakeawayLines = useMemo(
+    () => cart.filter(line => !line.custom && line.quantity > stock(line.originalItemId, line.variant || '')),
+    [cart, stock]
+  );
+  const hasTakeawayShortfall = !isEditing && shortTakeawayLines.length > 0;
+  const canTakeAway = (allowOverride = false) => {
+    const customLines = cart.filter(line => line.custom);
+    if (customLines.length) {
+      setWarning('Choose scheduled pickup for custom cakes.');
+      return false;
+    }
     const unavailable = cart.filter(line => {
-      if (line.custom) return true;
       const variant = line.variant || '';
       const ownStock = isEditing ? batches.reduce((count, batch) => {
         if (batch.itemId !== line.originalItemId || (batch.variant || '') !== variant) return count;
@@ -345,13 +360,48 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       }, 0) : 0;
       return line.quantity > stock(line.originalItemId, variant) + ownStock;
     });
-    if (unavailable.length) {
+    if (unavailable.length && !allowOverride) {
       const names = unavailable.map(line => [line.name, line.variant].filter(Boolean).join(' '));
       setWarning('Not enough live stock for takeaway — ' + names.join(', '));
       return false;
     }
     setWarning('');
     return true;
+  };
+  const transferFromOther = async (line, deficit) => {
+    if (transferringKey) return;
+    const variant = line.variant || '';
+    const candidates = batches
+      .filter(b => (b.location || 'main') === otherShop && b.itemId === line.originalItemId && (b.variant || '') === variant && b.available > 0)
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+    let left = deficit;
+    const itemsToMove = [];
+    for (const b of candidates) {
+      const take = Math.min(left, b.available);
+      if (take > 0) {
+        itemsToMove.push({ batchId: b._id, revision: b.revision, qty: take });
+        left -= take;
+      }
+      if (!left) break;
+    }
+    if (!itemsToMove.length || left > 0) {
+      setValidationError(`Not enough available stock in ${otherShopLabel} chiller.`);
+      return;
+    }
+    setTransferringKey(line.id);
+    setValidationError(null);
+    setErrorMessage(null);
+    try {
+      await transferStock(otherShop, itemsToMove);
+      await refreshBoard();
+      setStockOverrideReason('');
+      setWarning('');
+    } catch (err) {
+      setValidationError(err.message || `Could not transfer from ${otherShopLabel}.`);
+      await refreshBoard();
+    } finally {
+      setTransferringKey('');
+    }
   };
 
   const categorySections = useMemo(() => {
@@ -396,6 +446,11 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   );
   const [discount, setDiscount] = useState(editingOrder?.discount || null);
   const [payment, setPayment] = useState(null);
+  const autoCashRef = React.useRef(false);
+  const updatePayment = (nextPayment) => {
+    autoCashRef.current = false;
+    setPayment(nextPayment);
+  };
   const bill = quote(cartTotal, discount, payment?.amount ?? editingOrder?.amountPaid);
   const amountLabel = payment || editingOrder?.amountPaid
     ? bill.due < 0 ? 'Refund ₹' + -bill.due : bill.due ? '₹' + bill.due + ' due' : 'Paid'
@@ -499,12 +554,22 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   const handleModeSelect = (mode) => {
     if (validationError) setValidationError(null);
     if (mode === 'now') {
-      if (!canTakeAway()) return;
+      if (!canTakeAway(!isEditing)) return;
       setExplicitDirect(true);
       setPickupMode('now');
       setSelectedDate('');
       setPreservedDateLabel('');
       setSelectedTime('');
+      if (!isEditing && !payment && bill.total > 0) {
+        autoCashRef.current = true;
+        setPayment({
+          type: 'payment',
+          amount: bill.total,
+          method: 'cash',
+          note: '',
+          id: Date.now() + '-' + Math.random().toString(36).slice(2),
+        });
+      }
       return;
     }
     setDateTimeModalOpen(true);
@@ -515,6 +580,10 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
     setSelectedDate(dateStr);
     setPreservedDateLabel('');
     setSelectedTime(timeStr);
+    if (autoCashRef.current) {
+      autoCashRef.current = false;
+      setPayment(null);
+    }
     setValidationError(null);
     setDateTimeModalOpen(false);
   };
@@ -548,7 +617,11 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       return;
     }
 
-    if (pickupMode === 'now' && !canTakeAway()) return;
+    if (pickupMode === 'now' && !canTakeAway(!isEditing)) return;
+    if (pickupMode === 'now' && hasTakeawayShortfall && !stockOverrideReason) {
+      setValidationError(`Transfer from ${otherShopLabel} or choose a reason to sell without stock.`);
+      return;
+    }
     if (bill.total < 0 || (payment && bill.due < 0)) {
       setValidationError('Adjust the discount or payment to fit the order total.');
       return;
@@ -583,6 +656,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
             ? formatInternationalPhone(additionalCountry, additionalPhone)
             : '',
         requestId, discount, payment, location,
+        ...(pickupMode === 'now' && hasTakeawayShortfall && stockOverrideReason ? { stockOverride: stockOverrideReason } : {}),
         pickupType: pickupMode === 'schedule' ? 'scheduled' : directSale ? 'direct' : 'pickup',
         ...(isEditing && { useStock: cart.some(checked) }),
         date: resolvedDate,
@@ -1268,29 +1342,50 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
                     if (pickupMode === 'now') {
                       const shortStock = live < line.quantity;
+                      const deficit = Math.max(0, line.quantity - live);
+                      const inOther = otherStock(line.originalItemId, line.variant || '');
+                      const canTransferHere = shortStock && !isEditing && inOther >= deficit;
                       return (
                         <View
                           key={line.id}
-                          style={[styles.stockCheckRow, shortStock && styles.stockCheckRowUnavailable]}
+                          style={[
+                            styles.stockCheckRow,
+                            shortStock && styles.stockCheckRowUnavailable,
+                            canTransferHere && styles.stockCheckRowTransfer,
+                          ]}
                         >
                           <Ionicons
-                            name={shortStock ? 'alert-circle-outline' : 'checkmark-circle'}
+                            name={shortStock ? (canTransferHere ? 'swap-horizontal-outline' : 'alert-circle-outline') : 'checkmark-circle'}
                             size={18}
-                            color={shortStock ? COLORS.danger : COLORS.success}
+                            color={shortStock ? (canTransferHere ? COLORS.primary : COLORS.danger) : COLORS.success}
                           />
                           <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={[styles.stockTitle, shortStock && styles.stockTitleUnavailable]} numberOfLines={1}>
+                            <Text style={[styles.stockTitle, shortStock && !canTransferHere && styles.stockTitleUnavailable]} numberOfLines={1}>
                               {line.name} {line.variant}
                             </Text>
-                            <Text style={[styles.stockMeta, shortStock && styles.stockMetaUnavailable]}>
-                              {live === 0
-                                ? 'No live cake now'
+                            <Text style={[styles.stockMeta, shortStock && !canTransferHere && styles.stockMetaUnavailable]}>
+                              {canTransferHere
+                                ? `${live} in ${thisShopLabel} · ${inOther} in ${otherShopLabel}`
+                                : live === 0
+                                ? `No live cake in ${thisShopLabel}`
                                 : shortStock
                                 ? `Only ${live} live · need ${line.quantity}`
-                                : `${live} live in chiller`}
+                                : `${live} live in ${thisShopLabel}`}
                             </Text>
                           </View>
-                          {live === 0 && (
+                          {canTransferHere ? (
+                            <TouchableOpacity
+                              disabled={Boolean(transferringKey)}
+                              onPress={() => transferFromOther(line, deficit)}
+                              style={[styles.transferInlineBtn, transferringKey === line.id && { opacity: 0.5 }]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Transfer ${deficit} from ${otherShopLabel}`}
+                            >
+                              <Text style={styles.transferInlineBtnText}>
+                                {transferringKey === line.id ? 'Moving…' : `Pull ${deficit} from ${otherShopLabel}`}
+                              </Text>
+                            </TouchableOpacity>
+                          ) : live === 0 && (
                             <View style={styles.noLiveBadge}>
                               <Text style={styles.noLiveBadgeText}>No live cake</Text>
                             </View>
@@ -1339,6 +1434,38 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                       </TouchableOpacity>
                     );
                   })}
+                  {pickupMode === 'now' && hasTakeawayShortfall && shortTakeawayLines.some(line => otherStock(line.originalItemId, line.variant || '') < Math.max(0, line.quantity - stock(line.originalItemId, line.variant || ''))) && (
+                    <View style={styles.overrideBox}>
+                      <Text style={styles.overrideLabel}>
+                        Sell with review flag (choose reason):
+                      </Text>
+                      <View style={styles.overrideChips}>
+                        {[
+                          `Missing in ${otherShopLabel}`,
+                          'Wrong weight logged',
+                          'Extra bake',
+                        ].map((reason) => {
+                          const active = stockOverrideReason === reason;
+                          return (
+                            <TouchableOpacity
+                              key={reason}
+                              accessibilityRole="radio"
+                              accessibilityState={{ selected: active }}
+                              onPress={() => {
+                                setStockOverrideReason(active ? '' : reason);
+                                if (validationError) setValidationError(null);
+                              }}
+                              style={[styles.overrideChip, active && styles.overrideChipActive]}
+                            >
+                              <Text style={[styles.overrideChipText, active && styles.overrideChipTextActive]}>
+                                {reason}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
                 </View>
 
                 {/* Row 4: Writing on Cake */}
@@ -1362,7 +1489,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                 discount={discount}
                 setDiscount={setDiscount}
                 payment={payment}
-                setPayment={isEditing ? null : setPayment}
+                setPayment={isEditing ? null : updatePayment}
                 direct={directSale}
                 order={editingOrder}
                 cartItems={cart}
@@ -2243,6 +2370,59 @@ const styles = StyleSheet.create({
   stockCheckRowUnavailable: {
     backgroundColor: COLORS.dangerLight,
     borderColor: COLORS.dangerBorder,
+  },
+  stockCheckRowTransfer: {
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primaryBorderStrong,
+  },
+  transferInlineBtn: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 9,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  transferInlineBtnText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.textWhite,
+  },
+  overrideBox: {
+    gap: 6,
+    padding: 8,
+    borderRadius: 10,
+    backgroundColor: COLORS.warningLight,
+    borderWidth: 1,
+    borderColor: '#F5DFAA',
+  },
+  overrideLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.warning,
+  },
+  overrideChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  overrideChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: '#E8CC88',
+  },
+  overrideChipActive: {
+    backgroundColor: COLORS.warning,
+    borderColor: COLORS.warning,
+  },
+  overrideChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.warning,
+  },
+  overrideChipTextActive: {
+    color: COLORS.textWhite,
   },
   stockTitle: {
     fontSize: 12,
