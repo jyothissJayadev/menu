@@ -1,4 +1,5 @@
-import { deliveryList } from '../productionBoard';
+import { ShopSelector } from '../components/ChillerControls';
+import { inShop, deliveryList, isActiveOrder, matchesOrderReference } from '../productionBoard';
 // src/screens/OrdersScreen.jsx
 import React, { useMemo, useState } from 'react';
 import {
@@ -34,7 +35,7 @@ const FILTER_TABS = [
 
 export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
   const {
-    orders, lastSync,
+    orders, lastSync, shop, orderShop, setOrderFilter,
     loading,
     activeStatusFilter,
     setActiveStatusFilter,
@@ -46,10 +47,15 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
   } = useApp();
 
   const insets = useSafeAreaInsets();
-  const listTargetRef = useScreenBlurTarget();
+  const listTargetRef = useScreenBlurTarget(!embedded);
+  const ListFrame = embedded ? View : BlurTargetView;
+  const listFrameProps = embedded ? {} : { ref: listTargetRef };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [paymentFilter, setPaymentFilter] = useState('all');
+  const [draftShop, setDraftShop] = useState(orderShop);
+  const [draftPayment, setDraftPayment] = useState('all');
   const [draftStatus, setDraftStatus] = useState(activeStatusFilter);
 
   const [localOrder, setSelectedOrder] = useState(null);
@@ -69,13 +75,17 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
   };
 
   const openFilterSheet = () => {
+    setDraftShop(orderShop);
     setDraftStatus(activeStatusFilter);
+    setDraftPayment(paymentFilter);
     setFilterSheetOpen(true);
   };
 
   const applyFilterSheet = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setActiveStatusFilter(draftStatus);
+    setOrderFilter(draftShop);
+    setPaymentFilter(draftPayment);
     setFilterSheetOpen(false);
   };
 
@@ -83,6 +93,8 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
     Haptics.selectionAsync().catch(() => {});
     setDraftStatus('all');
     setActiveStatusFilter('all');
+    setOrderFilter(null);
+    setPaymentFilter('all');
     setSearchQuery('');
     setFilterSheetOpen(false);
   };
@@ -95,28 +107,30 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
     setRefreshing(false);
   };
 
-  const activeFilterCount = activeStatusFilter !== 'all' ? 1 : 0;
+  const activeFilterCount = Number(orderShop !== shop) + Number(activeStatusFilter !== 'all') + Number(paymentFilter !== 'all');
 
   const filteredOrders = useMemo(() => {
     return deliveryList(orders.filter((order) => {
+      if (!inShop(order, orderShop)) return false;
       if (activeStatusFilter !== 'all' && order.status !== activeStatusFilter) {
         return false;
       }
 
-      if (['delivered', 'cancelled'].includes(order.status)) return false;
+      if (paymentFilter !== 'all' && order.paymentStatus !== paymentFilter) return false;
+      if (!isActiveOrder(order)) return false;
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
-        const matchesNo = (order.orderNo || '').toLowerCase().includes(query);
-        const matchesNum = String(order.orderNumber || '').includes(query);
         const matchesName = (order.customerName || order.name || '').toLowerCase().includes(query);
-        const matchesPhone = (order.phone || '').includes(query);
+        const matchesPhone =
+          (order.phone || '').includes(query) ||
+          (order.additionalPhone || '').includes(query);
         const matchesTable = (order.table || '').toLowerCase().includes(query);
-        return matchesNo || matchesNum || matchesName || matchesPhone || matchesTable;
+        return matchesOrderReference(order, query) || matchesName || matchesPhone || matchesTable;
       }
 
       return true;
     }), lastSync);
-  }, [orders, activeStatusFilter, searchQuery, lastSync]);
+  }, [orders, orderShop, paymentFilter, activeStatusFilter, searchQuery, lastSync]);
 
   const bottomListClearance = 104 + Math.max(insets.bottom, 12);
 
@@ -139,7 +153,7 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
               <Ionicons name="search" size={16} color={COLORS.textSecondary} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search order #, name, phone..."
+                placeholder="Search"
                 placeholderTextColor={COLORS.textLight}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -196,18 +210,26 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
         </View>
 
         {/* Scrollable Cards Layer clipped cleanly below the top controls */}
-        <BlurTargetView ref={listTargetRef} style={styles.listFrame}>
+        <ListFrame {...listFrameProps} style={styles.listFrame}>
           <FlatList
             data={loading && orders.length === 0 ? [] : filteredOrders}
             keyExtractor={({ order }) => order._id}
             renderItem={({ item, index }) => {
               const { group, order } = item;
+              const showGroup = !index || group !== filteredOrders[index - 1].group;
+              const isOverdueGroup = group.startsWith('Overdue');
               return (
                 <View>
-                  {(!index || group !== filteredOrders[index - 1].group) && (
-                    <Text style={{ ...TYPE.subhead, color: COLORS.textSecondary, marginVertical: 10 }}>{group}</Text>
+                  {showGroup && (
+                    <View style={[styles.dateDivider, index > 0 && styles.dateDividerSpaced]}>
+                      <View style={[styles.dateDividerLine, isOverdueGroup && styles.dateDividerLineOverdue]} />
+                      <Text style={[styles.dateDividerText, isOverdueGroup && styles.dateDividerTextOverdue]}>
+                        {group}
+                      </Text>
+                      <View style={[styles.dateDividerLine, isOverdueGroup && styles.dateDividerLineOverdue]} />
+                    </View>
                   )}
-                  <OrderCard order={order} onPress={() => setSelectedOrder(order)} />
+                  <OrderCard order={order} overdue={item.overdue} onPress={() => setSelectedOrder(order)} />
                 </View>
               );
             }}
@@ -216,15 +238,14 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
               { paddingBottom: bottomListClearance },
             ]}
         ListHeaderComponent={
-          <View style={styles.largeTitleWrap}>
-            <View style={styles.largeTitleRow}>
-              <Text style={styles.largeTitle}>Live Orders</Text>
+          activeStatusFilter !== 'all' ? (
+            <View style={styles.filterHeaderRow}>
+              <Text style={styles.activeFilterNote}>{activeStatusFilter}</Text>
               <Text style={styles.largeCount}>
                 {filteredOrders.length} {filteredOrders.length === 1 ? 'order' : 'orders'}
               </Text>
             </View>
-            {activeStatusFilter !== 'all' && <Text style={styles.activeFilterNote}>{activeStatusFilter}</Text>}
-          </View>
+          ) : null
         }
         refreshControl={
           <RefreshControl
@@ -313,7 +334,7 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
           )
         }
           />
-        </BlurTargetView>
+        </ListFrame>
       </View>
 
       {/* Reanimated Draggable Liquid Glass Filter Sheet */}
@@ -321,14 +342,16 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
         visible={filterSheetOpen}
         onClose={() => setFilterSheetOpen(false)}
         title="Filter orders"
-        subtitle="Filter by kitchen stage"
+        subtitle="Shop, kitchen stage and payment"
         maxHeightRatio={0.68}
         headerRight={
-          draftStatus !== 'all' ? (
+          draftShop !== shop || draftStatus !== 'all' || draftPayment !== 'all' ? (
             <PressableScale
               onPress={() => {
                 Haptics.selectionAsync().catch(() => {});
                 setDraftStatus('all');
+                setDraftPayment('all');
+                setDraftShop(shop);
               }}
               haptic="selection"
               style={styles.sheetResetBtn}
@@ -349,6 +372,8 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
         }
       >
         <View style={styles.sheetSection}>
+          <Text style={styles.sheetSectionLabel}>Show orders from</Text>
+          <ShopSelector includeAll value={draftShop} onChange={setDraftShop} />
           <Text style={styles.sheetSectionLabel}>Order status</Text>
           <View style={styles.sheetChipsGrid}>
             {FILTER_TABS.map((tab) => {
@@ -369,6 +394,19 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
           </View>
         </View>
 
+        <View style={styles.sheetSection}>
+          <Text style={styles.sheetSectionLabel}>Payment status</Text>
+          <View style={styles.sheetChipsGrid}>
+            {['All', 'Unpaid', 'Partial', 'Paid', 'Refund'].map(label => {
+              const key = label.toLowerCase();
+              const selected = draftPayment === key;
+              return <PressableScale key={key} onPress={() => setDraftPayment(key)}
+                style={[styles.sheetChip, selected && styles.sheetChipActive]}>
+                <Text style={[styles.sheetChipText, selected && styles.sheetChipTextActive]}>{label}</Text>
+              </PressableScale>;
+            })}
+          </View>
+        </View>
       </LiquidFilterSheet>
 
       <OrderDetailModal
@@ -477,20 +515,42 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 14,
-    paddingTop: 6,
+    paddingTop: 8,
   },
-  largeTitleWrap: {
-    marginBottom: 12,
+  filterHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
     paddingHorizontal: 2,
   },
-  largeTitleRow: {
+  dateDivider: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 2,
+    marginBottom: 10,
+    paddingHorizontal: 2,
   },
-  largeTitle: {
-    ...TYPE.largeTitle,
-    color: COLORS.textPrimary,
+  dateDividerSpaced: {
+    marginTop: 10,
+  },
+  dateDividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: COLORS.border,
+  },
+  dateDividerLineOverdue: {
+    backgroundColor: COLORS.dangerBorder,
+  },
+  dateDividerText: {
+    ...TYPE.caption,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+    ...TYPE.tabular,
+  },
+  dateDividerTextOverdue: {
+    color: COLORS.danger,
   },
   largeCount: {
     ...TYPE.footnote,
@@ -500,7 +560,7 @@ const styles = StyleSheet.create({
   activeFilterNote: {
     ...TYPE.caption,
     color: COLORS.primary,
-    marginTop: 2,
+    textTransform: 'capitalize',
   },
   loadingWrap: {
     gap: 12,

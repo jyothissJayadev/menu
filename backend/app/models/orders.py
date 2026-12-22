@@ -5,16 +5,18 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from ..common import fail
+from .menu import custom_weights
 
+FIRST_ORDER_NUMBER = 1000
 ACTIVE = ("pending", "preparing", "cooking")
 FINISHED = ("served", "completed", "delivered")
 
 
 def next_number(database):
     latest = database.orders.find_one(
-        {}, {"orderNumber": 1}, sort=[("orderNumber", -1)],
+        {"orderNumber": {"$type": "number"}}, {"orderNumber": 1}, sort=[("orderNumber", -1)],
     )
-    floor = (latest or {}).get("orderNumber") or 100
+    floor = max(FIRST_ORDER_NUMBER - 1, (latest or {}).get("orderNumber", 0))
     query = {"key": "lavino_orders"}
     pipeline = [{"$set": {"seq": {"$add": [{"$max": ["$seq", floor]}, 1]}}}]
     try:
@@ -49,6 +51,8 @@ def custom_cake(line, qty):
         return number
 
     kg = amount("kg", 3, "weight in kg")
+    if kg > 5:
+        fail(400, "Cake weight cannot exceed 5 kg.")
     amount("price", 2, "price")
     return {"itemId": ObjectId(), "custom": True, "name": name.strip(), "qty": qty,
             "variant": f"{kg:f} kg", "price": line["price"]}
@@ -103,7 +107,8 @@ def snapshot_items(database, items, *, allow_unavailable=False, existing_items=N
             fail(409, "A cake in this order is no longer available. Refresh the menu and try again.")
         price = (item.get("offerPrice") if item.get("offer") else None) or item["price"]
         if weight:
-            variant = next((entry for entry in item.get("variants") or [] if entry["weight"] == weight), None)
+            choices = custom_weights(item) + (item.get("variants") or [])
+            variant = next((v for v in choices if v["weight"] == weight), None)
             if variant is None:
                 fallback = existing_map.get((item_id, weight))
                 if allow_unavailable and fallback:

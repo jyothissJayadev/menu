@@ -64,6 +64,7 @@ def batch(line, qty, user, order=None, due=None):
         "name": line["name"], "quantity": qty, "pending": qty, "cooking": 0,
         "available": 0, "reserved": {}, "sold": {}, "cancelled": 0,
         "orderId": order and order["_id"], "orderNo": order and order["orderNo"],
+        "location": (order or line).get("location", "main"),
         "due": due, "createdAt": now(), "history": [event(user, "Requested", qty=qty, due=due)],
     }
 
@@ -111,6 +112,7 @@ def reconcile(db, order, user, action, target=None, use_stock=True, choices=None
     """Keep existing allocations and work in progress when editing quantities."""
     oid = order["_id"]
     ref = str(oid)
+    location = order.get("location", "main")
     previous = order["status"]
     direct = order.get("pickupType") == "direct"
     takeaway = direct or (order.get("pickupType") == "pickup" and order.get("time") == "ASAP")
@@ -191,7 +193,7 @@ def reconcile(db, order, user, action, target=None, use_stock=True, choices=None
         for stock in db.kitchen.find({"available": {"$gt": 0}, "itemId": {
                 "$in": [i["itemId"] for i in order["items"]]}}).sort("_id", 1):
             b = known.get(stock["_id"], stock)
-            if not reuse(b):
+            if b.get("location", "main") != location or not reuse(b):
                 continue
             n = min(required[key(b)], b["available"])
             if n:
@@ -214,7 +216,7 @@ def reconcile(db, order, user, action, target=None, use_stock=True, choices=None
                 required[k] -= n
                 if n == source["quantity"]:
                     b = source
-                    b.update(orderId=oid, orderNo=order["orderNo"], due=None)
+                    b.update(orderId=oid, orderNo=order["orderNo"], due=None, location=location)
                     b.pop("cancelledOrderNo", None)
                 else:
                     b = batch(source, n, user, order)
@@ -240,6 +242,8 @@ def reconcile(db, order, user, action, target=None, use_stock=True, choices=None
             for stock in db.kitchen.find({"available": {"$gt": 0}, "itemId": work["itemId"],
                                           "variant": work["variant"]}).sort("_id", 1):
                 b = known.get(stock["_id"], stock)
+                if b.get("location", "main") != location:
+                    continue
                 n = min(work["pending"], b["available"])
                 if n:
                     transfer(work, "pending", "cancelled", n)

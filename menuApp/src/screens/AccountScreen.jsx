@@ -1,3 +1,4 @@
+import { ActiveShopSelector } from '../components/ChillerControls';
 // src/screens/AccountScreen.jsx
 import React, { useCallback, useState } from 'react';
 import {
@@ -128,12 +129,13 @@ export const AccountScreen = () => {
 
   return (
     <View style={styles.safeArea}>
-      <View pointerEvents="none" style={styles.ambientTop} />
-      <View pointerEvents="none" style={styles.ambientBottom} />
+      <BlurTargetView ref={blurTargetRef} style={styles.safeArea}>
+        <View pointerEvents="none" style={styles.ambientTop} />
+        <View pointerEvents="none" style={styles.ambientBottom} />
 
-      <Header />
+        <Header />
 
-      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomClearance }]}
@@ -206,6 +208,11 @@ export const AccountScreen = () => {
                     {formatLoginDateTime(currentUser?.lastLogin)}
                   </Text>
                 </View>
+              </View>
+
+              <View style={{ gap: 4, paddingVertical: 8 }}>
+                <Text style={[styles.detailLabel, { paddingHorizontal: 14 }]}>Active shop</Text>
+                <ActiveShopSelector />
               </View>
 
               {/* Staff Team & Admin Actions */}
@@ -470,6 +477,7 @@ export const AccountScreen = () => {
             </LiquidGlassSurface>
           </View>
         </Modal>
+      </View>
       </BlurTargetView>
     </View>
   );

@@ -11,7 +11,11 @@ export const ItemDetailModal = ({ item, initialWeight, isOpen, onClose, categori
   const hasVariants = Boolean(item && Array.isArray(item.variants) && item.variants.length > 0);
 
   const [weight, setWeight] = useState(initialWeight);
-  const currentVariant = hasVariants ? item.variants.find(v => v.weight === weight) : null;
+  const custom = item?.customWeights || [];
+  const customIndex = custom.findIndex(v => v.weight === weight);
+  const currentVariant = hasVariants
+    ? custom[customIndex] || item.variants.find(v => v.weight === weight) || item.variants[0]
+    : null;
   const [quantity, setQuantity] = useState(() => {
     if (!item) return 1;
     const initialCartId = currentVariant ? `${item.id}_${currentVariant.weight}` : item.id;
@@ -58,9 +62,8 @@ export const ItemDetailModal = ({ item, initialWeight, isOpen, onClose, categori
   const categoryObj = categories.find((c) => String(c.id) === String(item.categoryId));
   const categoryName = categoryObj ? categoryObj.name : "Cake special";
 
-  const handleSelectVariant = (idx) => {
-    setWeight(item.variants[idx].weight);
-    const nextVariant = item.variants[idx] || null;
+  const handleSelectVariant = (nextVariant) => {
+    setWeight(nextVariant.weight);
     const nextCartId = nextVariant ? `${item.id}_${nextVariant.weight}` : item.id;
     const nextExisting = cart.find((c) => c.id === nextCartId);
     setQuantity(nextExisting ? nextExisting.quantity : 1);
@@ -189,7 +192,7 @@ export const ItemDetailModal = ({ item, initialWeight, isOpen, onClose, categori
                 <p className="text-xs font-semibold text-secondary">
                   Choose cake weight
                 </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {item.variants.map((v, idx) => {
                     const isSelected = currentVariant?.weight === v.weight;
                     const vPrice = v.offerPrice || v.price;
@@ -197,7 +200,7 @@ export const ItemDetailModal = ({ item, initialWeight, isOpen, onClose, categori
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => handleSelectVariant(idx)}
+                        onClick={() => handleSelectVariant(v)}
                         className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                           isSelected
                             ? "bg-primary text-white border-primary shadow-xs"
@@ -213,7 +216,32 @@ export const ItemDetailModal = ({ item, initialWeight, isOpen, onClose, categori
                       </button>
                     );
                   })}
+                  {custom.length > 0 && (
+                    <button type="button" aria-pressed={customIndex >= 0}
+                      onClick={() => handleSelectVariant(custom[customIndex] || custom[0])}
+                      className="rounded-xl border border-divider text-xs font-semibold text-primary cursor-pointer aria-pressed:bg-primary aria-pressed:text-white">
+                      Custom weight
+                    </button>
+                  )}
                 </div>
+                {customIndex >= 0 && (
+                  <div className="flex items-center justify-between rounded-xl bg-surface-alt px-3 py-2">
+                    <span className="text-xs text-secondary">1.5–5 kg</span>
+                    <div className="flex items-center gap-2">
+                      {[-1, 1].map(step => (
+                        <React.Fragment key={step}>
+                          {step === 1 && <strong className="w-16 text-center tabular-nums">{weight}</strong>}
+                          <button type="button" aria-label={step < 0 ? "Decrease weight" : "Increase weight"}
+                            disabled={!custom[customIndex + step]}
+                            className="grid size-11 place-items-center rounded-full bg-primary text-white disabled:opacity-30 cursor-pointer"
+                            onClick={() => handleSelectVariant(custom[customIndex + step])}>
+                            {step < 0 ? <Minus size={18} /> : <Plus size={18} />}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

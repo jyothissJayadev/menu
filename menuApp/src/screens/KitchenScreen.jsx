@@ -1,6 +1,7 @@
+import { ChillerControls } from '../components/ChillerControls';
 import { ActivityTable } from '../components/ActivityTable';
 import { SlideToConfirm } from '../components/SlideToConfirm';
-import { kitchenActivity, finishBeforePickup, productionBoard, immediateToday, sectionsFor, timeLabel, remaining, pickupAt } from '../productionBoard';
+import { displayOrderNumber, kitchenActivity, finishBeforePickup, productionBoard, immediateToday, sectionsFor, timeLabel, remaining, pickupAt } from '../productionBoard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
@@ -32,7 +33,7 @@ import { useToast } from '../context/ToastContext';
 import { useScreenBlurTarget } from '../context/BlurTargetContext';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { Header } from '../components/Header';
-import { BookingDateTimeModal } from '../components/BookingDateTimeModal';
+import { KitchenRequestModal } from '../components/KitchenRequestModal';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 import { LiquidFilterSheet } from '../components/LiquidFilterSheet';
 import { PressableScale } from '../components/PressableScale';
@@ -41,30 +42,32 @@ import { resolveMediaUrl, saveBatch } from '../services/api';
 const filters = {
   baking: ['All', 'Orders', 'Display'],
   live: ['All', 'Available', 'Orders'],
-  history: ['All', 'Orders', 'Display', 'Reverted'],
+  history: ['All', 'Orders', 'Display', 'Cancelled', 'Transfers'],
 };
 function matchesStageFilter(row, stageName, option) {
+  if (option === 'Transfers') return Boolean(row.transfer);
+  if (row.transfer) return false;
   if (option === 'All') return true;
   if (option === 'Orders') {
-    return stageName === 'live' ? row.stage === 'reserved' : Boolean(row.batch.orderId || row.cancelled);
+    return stageName === 'live' ? row.stage === 'reserved' : Boolean(row.batch.orderId || (row.cancelled && !row.requestCancelled));
   }
-  if (option === 'Display') return !row.batch.orderId && !row.cancelled;
-  if (option === 'Reverted') return Boolean(row.reverted);
+  if (option === 'Display') return !row.batch.orderId && (!row.cancelled || row.requestCancelled);
+  if (option === 'Cancelled') return Boolean(row.cancelled || row.reverted);
   if (option === 'Available') return row.stage === 'available';
   if (option === 'Reserved') return row.stage === 'reserved';
   return true;
 }
 const KITCHEN_SEGMENTS = [
-  { key: 'live', label: 'Ready', icon: 'snow-outline' },
-  { key: 'baking', label: 'Making', icon: 'flame-outline' },
-  { key: 'history', label: 'History', icon: 'archive-outline' },
+  { key: 'live', label: 'Chiller', icon: 'snow-outline', activeIcon: 'snow' },
+  { key: 'baking', label: 'Making', icon: 'flame-outline', activeIcon: 'flame' },
+  { key: 'history', label: 'History', icon: 'archive-outline', activeIcon: 'archive' },
 ];
 const SEGMENT_PADDING = 4;
 const INNER_SEGMENT_RADIUS = 16;
 const OUTER_SEGMENT_RADIUS = concentricRadius(INNER_SEGMENT_RADIUS, SEGMENT_PADDING);
-const label = b => [b.name, b.variant].filter(Boolean).join(' · ');
-const sum = rows => rows.reduce((n, r) => n + (r.qty || r.reverted || 0), 0);
-const orderTag = order => order ? '#' + (order.orderNumber || order.orderNo?.replace(/^ORD-/, '')) : 'Display';
+const label = b => [b.name, b.variant, b.location === 'new' && 'New'].filter(Boolean).join(' · ');
+const sum = rows => rows.reduce((n, r) => n + (r.qty || r.reverted || r.moved || 0), 0);
+const orderTag = order => order ? '#' + displayOrderNumber(order) : 'Display';
 const age = (start, end) => {
   const mins = Math.max(0, Math.floor((end - start) / 60000));
   if (mins < 60) return mins + ' min';
@@ -107,13 +110,19 @@ function Quantity({ max, qty, change }) {
   );
 }
 
-function BakingCard({ row, uri, now, busy, submit, open, focused }) {
+function BakingCard({ row, uri, now, busy, submit, open, cancel, focused }) {
   const [qty, setQty] = useState(row.qty);
   const starting = row.stage === 'pending';
+  const hasCancelledOrder = Boolean(row.batch.cancelledOrderNo);
   return (
-    <View style={[s.ticket, focused && s.highlight]}>
-      {!!row.batch.cancelledOrderNo && (
-        <Text style={[s.name, { color: '#ba2525' }]}>{row.batch.cancelledOrderNo} cancelled · Finish for display</Text>
+    <View style={[s.ticket, hasCancelledOrder && s.cancelledTicket, focused && s.highlight]}>
+      {hasCancelledOrder && (
+        <View style={s.cancelledPill}>
+          <Ionicons name="close-circle" size={14} color={COLORS.danger} />
+          <Text style={s.cancelledPillText}>
+            {row.batch.cancelledOrderNo} cancelled · Finish for display
+          </Text>
+        </View>
       )}
       <Pressable accessibilityRole="button" onPress={open} style={s.ticketHeader}>
         <CakeThumb uri={uri} size={62} />
@@ -127,7 +136,15 @@ function BakingCard({ row, uri, now, busy, submit, open, focused }) {
         </View>
         <Ionicons name="chevron-forward" size={18} color={COLORS.textLight} />
       </Pressable>
-      <Quantity max={row.qty} qty={qty} change={setQty} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Quantity max={row.qty} qty={qty} change={setQty} />
+        {!row.batch.orderId && (
+          <Pressable disabled={busy} accessibilityRole="button" hitSlop={6}
+            onPress={() => cancel(qty)} style={{ paddingVertical: 10 }}>
+            <Text style={{ color: COLORS.danger, fontWeight: '600' }}>Cancel request</Text>
+          </Pressable>
+        )}
+      </View>
       <SlideToConfirm
         compact disabled={busy}
         label={starting ? 'Slide to Start' : 'Slide to Mark Ready'}
@@ -166,22 +183,24 @@ function LiveCard({ row, uri, open, focused, now }) {
 }
 
 function historySummary(row) {
+  if (row.transfer) return row.transfer + ' · ' + row.by;
+  if (row.requestCancelled) return 'Request cancelled ×' + row.reverted;
   if (row.cancelled) return 'Order cancelled ×' + row.reverted;
   const totals = {};
   for (const [bucket, qty] of Object.entries(row.stock)) {
     if (!qty) continue;
     const stage = bucket.split('/')[0];
-    const name = { available: 'In chiller', reserved: 'Reserved', sold: 'Delivered', removed: 'Removed' }[stage];
+    const name = { available: 'In chiller', reserved: 'Reserved', sold: 'Delivered', removed: 'Removed', transferred: 'Transferred' }[stage];
     if (name) totals[name] = (totals[name] || 0) + qty;
   }
-  if (row.reverted) totals.Reverted = row.reverted;
+  if (row.reverted) totals.Cancelled = row.reverted;
   return Object.entries(totals).map(([name, n]) => name + ' ×' + n).join(' · ');
 }
 
-function BatchDetails({ row, busy, submit, close, viewOrder, now, error }) {
-  const [action, setAction] = useState('');
+function BatchDetails({ row, cancelQty, busy, submit, close, viewOrder, now, error }) {
+  const [action, setAction] = useState(cancelQty ? 'cancel' : '');
   const [reason, setReason] = useState('');
-  const [qty, setQty] = useState(row.qty);
+  const [qty, setQty] = useState(cancelQty || row.qty);
   const { batch, stage, order } = row;
   const live = ['available', 'reserved'].includes(stage);
   const revert = stage === 'cooking' ? 'Undo start' : 'Back to Making';
@@ -200,13 +219,13 @@ function BatchDetails({ row, busy, submit, close, viewOrder, now, error }) {
       showsVerticalScrollIndicator={false}
       contentContainerStyle={[s.form, { paddingBottom: 20 }]}
     >
-      <Text style={s.name}>{label(batch)} · ×{row.qty || row.reverted}</Text>
+      <Text style={s.name}>{label(batch)} · ×{row.qty || row.reverted || row.moved}</Text>
       {!action && (
         <>
-          {live && <Text style={s.deadline}>In chiller · {age(row.at, now)}</Text>}
+          {live && <Text style={s.deadline}>{batch.location === 'new' ? 'New' : 'Main'} chiller · {age(row.at, now)}</Text>}
           {(live || stage === 'history') && (
-            <Text style={s.meta}>{row.cancelled ? 'Cancelled' : 'Ready'} {stamp(row.at)}{row.by ? ' by ' + row.by : ''}
-              {!row.cancelled && duration >= 0 && started ? ' · ' + duration + ' min from first start' : ''}
+            <Text style={s.meta}>{row.transfer ? 'Transferred' : row.cancelled ? 'Cancelled' : 'Ready'} {stamp(row.at)}{row.by ? ' by ' + row.by : ''}
+              {!row.transfer && !row.cancelled && duration >= 0 && started ? ' · ' + duration + ' min from first start' : ''}
             </Text>
           )}
           {stage === 'history' && <Text style={s.meta}>{historySummary(row)}</Text>}
@@ -254,7 +273,8 @@ function BatchDetails({ row, busy, submit, close, viewOrder, now, error }) {
             )}
           </View>
           <Text style={s.meta}>
-            {action === 'remove' ? 'This quantity will no longer be available for sale.'
+            {action === 'cancel' ? 'Remove this quantity from Making? Ready cakes will stay in the chiller.'
+              : action === 'remove' ? 'This quantity will no longer be available for sale.'
               : stage === 'reserved' ? 'Delivery will be blocked until the cake is ready again.'
               : 'This will return the selected quantity to the previous stage.'}
           </Text>
@@ -265,11 +285,12 @@ function BatchDetails({ row, busy, submit, close, viewOrder, now, error }) {
               disabled={busy}
               onPress={() => {
                 Keyboard.dismiss();
-                setAction('');
+                if (action === 'cancel') close();
+                else setAction('');
               }}
               haptic="selection"
             >
-              <Text style={s.modalCancelBtnText}>Cancel</Text>
+              <Text style={s.modalCancelBtnText}>{action === 'cancel' ? 'Keep request' : 'Cancel'}</Text>
             </PressableScale>
             <PressableScale
               style={[
@@ -285,7 +306,7 @@ function BatchDetails({ row, busy, submit, close, viewOrder, now, error }) {
               haptic="light"
             >
               <Text style={s.modalPrimaryBtnText}>
-                {action === 'remove' ? 'Confirm removal' : 'Confirm reversal'} ×{qty}
+                {action === 'cancel' ? 'Cancel request' : action === 'remove' ? 'Confirm removal' : 'Confirm reversal'} ×{qty}
               </Text>
             </PressableScale>
           </View>
@@ -331,125 +352,23 @@ function Button({ children, onPress, active, disabled, style }) {
   );
 }
 
-function RequestForm({ submit, busy, error, due, onClearDue, onOpenPicker, onClose }) {
-  const { items } = useApp();
-  const [choice, setChoice] = useState(null);
-  const [query, setQuery] = useState('');
-  const [qty, setQty] = useState('1');
-  const [requestId] = useState(() => Date.now() + '-' + Math.random().toString(36).slice(2));
-  const options = items.flatMap(item => (item.variants?.length ? item.variants : [{ weight: '' }])
-      .map(v => ({
-        name: item.name,
-        itemId: item._id,
-        variant: v.weight,
-        image: item.image || item.imageUrls?.[0],
-      })));
-  const matches = options.filter(item => label(item).toLowerCase().includes(query.toLowerCase()));
-  const disabled = busy || !choice || !/^[1-9]\d*$/.test(qty);
-  return (
-    <View style={s.form}>
-      <View style={s.modalSearchBox}>
-        <Ionicons name="search" size={16} color={COLORS.textSecondary} />
-        <TextInput
-          placeholder="Find a menu cake"
-          placeholderTextColor={COLORS.textLight}
-          style={s.modalSearchInput}
-          value={query}
-          onChangeText={v => { setQuery(v); setChoice(null); }}
-          returnKeyType="search"
-        />
-        {query.length > 0 && (
-          <Pressable
-            onPress={() => { setQuery(''); setChoice(null); }}
-            hitSlop={10}
-            accessibilityLabel="Clear cake search"
-          >
-            <Ionicons name="close-circle" size={17} color={COLORS.textLight} />
-          </Pressable>
-        )}
-      </View>
-      {choice ? (
-        <PressableScale onPress={() => setChoice(null)} style={s.selectedChoiceCard} haptic="selection">
-          <CakeThumb uri={resolveMediaUrl(choice.image)} size={42} radius={10} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.name} numberOfLines={1}>{label(choice)}</Text>
-            <Text style={s.meta}>Tap to change cake</Text>
-          </View>
-          <Ionicons name="swap-horizontal" size={18} color={COLORS.primary} />
-        </PressableScale>
-      ) : (
-        <View style={s.matchesBox}>
-          {matches.map((b, idx) => (
-            <Pressable
-              key={JSON.stringify([b.itemId, b.variant])}
-              style={[s.option, s.optionRow, idx === matches.length - 1 && { borderBottomWidth: 0 }]}
-              onPress={() => {
-                Keyboard.dismiss();
-                setChoice(b);
-              }}
-              accessibilityRole="button"
-            >
-              <CakeThumb uri={resolveMediaUrl(b.image)} size={42} radius={10} />
-              <View style={{ flex: 1 }}>
-                <Text style={s.name}>{label(b)}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={COLORS.textLight} />
-            </Pressable>
-          ))}
-          {!matches.length && <Text style={s.noMatchesText}>No matching cakes</Text>}
-        </View>
-      )}
-      <View style={s.row}>
-        <Text style={s.name}>Quantity</Text>
-        <TextInput accessibilityLabel="Request quantity" style={s.qty} value={qty} keyboardType="number-pad" onChangeText={setQty} />
-      </View>
-      <Button onPress={onOpenPicker}>{due || 'Set completion time (optional)'}</Button>
-      {!!due && <Button onPress={onClearDue}>Remove completion time</Button>}
-      {!!error && <Text accessibilityRole="alert" style={s.requestModalError}>{error}</Text>}
-      <View style={s.modalFooterRow}>
-        <PressableScale
-          style={s.modalCancelBtn}
-          disabled={busy}
-          onPress={onClose}
-          haptic="selection"
-        >
-          <Text style={s.modalCancelBtnText}>Close</Text>
-        </PressableScale>
-        <PressableScale
-          style={[
-            s.modalOkBtn,
-            { flex: 1.5 },
-            disabled && { opacity: 0.5 },
-          ]}
-          disabled={disabled}
-          onPress={() => submit({
-            itemId: choice.itemId, variant: choice.variant,
-            qty: +qty, due: due || null, purpose: 'display', requestId,
-          })}
-          haptic="light"
-        >
-          <Text style={s.modalPrimaryBtnText}>
-            {busy ? 'Saving…' : 'Request display stock'}
-          </Text>
-        </PressableScale>
-      </View>
-    </View>
-  );
-}
-
 export const KitchenScreen = ({ route, navigation }) => {
-  const { items, orders, batches, refreshBoard, loading, lastSync } = useApp();
+  const { items, orders, batches, shop: activeShop, refreshBoard, loading, lastSync } = useApp();
   const { showToast } = useToast();
   const { reducedMotion } = useAccessibilityPrefs();
   const blurTargetRef = useScreenBlurTarget();
   const insets = useSafeAreaInsets();
+  const [shop, setShop] = useState(activeShop);
+  const [previousShop, setPreviousShop] = useState(activeShop);
+  if (activeShop !== previousShop) {
+    setPreviousShop(activeShop);
+    setShop(activeShop);
+  }
   const [selectedStage, setStage] = useState('live');
   const [segmentLayouts, setSegmentLayouts] = useState({});
   const pillX = useSharedValue(0);
   const pillW = useSharedValue(0);
   const [form, setForm] = useState(false);
-  const [requestDue, setRequestDue] = useState('');
-  const [requestPickerOpen, setRequestPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -488,11 +407,13 @@ export const KitchenScreen = ({ route, navigation }) => {
     setFocusId(null);
   }
 
-  const recent = board.history.filter(r => r.cancelled && lastSync - r.at < 3 * 60 * 60 * 1000);
-  const rows = board[stage].filter(r => {
+  const recent = board.history.filter(r => r.cancelled && !r.requestCancelled && lastSync - r.at < 3 * 60 * 60 * 1000);
+  const shopRows = stage === 'live' && !focusId
+    ? board.live.filter(r => (r.batch.location || 'main') === shop) : board[stage];
+  const rows = shopRows.filter(r => {
     if (focusId && r.order?._id !== focusId) return false;
     if (!matchesStageFilter(r, stage, filter)) return false;
-    return [label(r.batch), r.order?.orderNo, orderTag(r.order), ...Object.values(r.batch.orderNumbers || {})]
+    return [label(r.batch), r.transfer, r.order?.orderNo, orderTag(r.order), ...Object.values(r.batch.orderNumbers || {})]
       .join(' ').toLowerCase().includes(query.trim().toLowerCase());
   });
   const sections = sectionsFor(rows, stage, lastSync, expanded, Boolean(focusId));
@@ -584,12 +505,11 @@ export const KitchenScreen = ({ route, navigation }) => {
       await saveBatch(data, id);
       if (!id) {
         setForm(false);
-        setRequestDue('');
         switchTab('baking');
         setQuery('');
         showToast('Display stock requested');
       } else if (data.action) {
-        showToast(data.action === 'remove' ? 'Removed from display' : 'Preparation reverted');
+        showToast(data.action === 'cancel' ? 'Request cancelled ×' + data.qty : data.action === 'remove' ? 'Removed from display' : 'Preparation reverted');
       } else if (data.stage === 'pending') {
         showToast(`Started preparing ×${data.qty}`);
       } else if (data.stage === 'cooking') {
@@ -609,17 +529,57 @@ export const KitchenScreen = ({ route, navigation }) => {
     }
   };
 
+  const submitDisplayBatch = async (lines, due, sessionId, onLineSaved) => {
+    if (saving.current) return { ok: false, error: 'Kitchen update in progress. Please wait.' };
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    let requestedCount = 0;
+    try {
+      for (const line of lines) {
+        await saveBatch({
+          itemId: line.itemId,
+          variant: line.variant || '',
+          qty: line.quantity,
+          due: due || null,
+          purpose: 'display',
+          requestId: `${sessionId}-${line.id}`,
+        });
+        onLineSaved?.(line.id);
+        requestedCount += line.quantity;
+      }
+      switchTab('baking');
+      setQuery('');
+      showToast(
+        requestedCount === 1
+          ? '1 display cake requested'
+          : `${requestedCount} display cakes requested`
+      );
+      return { ok: true };
+    } catch (err) {
+      const message = err.message || 'Could not request display stock.';
+      setError(message);
+      showToast(message, 'error');
+      return { ok: false, error: message };
+    } finally {
+      await refreshBoard();
+      saving.current = false;
+      setBusy(false);
+    }
+  };
+
   return (
     <View style={s.screen}>
-      <View pointerEvents="none" style={s.ambientTop} />
-      <View pointerEvents="none" style={s.ambientBottom} />
+      <BlurTargetView ref={blurTargetRef} style={s.screen}>
+        <View pointerEvents="none" style={s.ambientTop} />
+        <View pointerEvents="none" style={s.ambientBottom} />
 
       <Header />
-      {recent.length > 0 && !(stage === 'history' && filter === 'Reverted') && (
+      {recent.length > 0 && !(stage === 'history' && filter === 'Cancelled') && (
         <Pressable accessibilityRole="button" onPress={() => {
           switchTab('history');
-          setFilter('Reverted');
-          setDraftFilter('Reverted');
+          setFilter('Cancelled');
+          setDraftFilter('Cancelled');
         }} style={{ marginHorizontal: 16, padding: 12, backgroundColor: '#fee4e2', borderRadius: 12 }}>
           <Text style={{ color: '#9d1c17', fontWeight: '700' }}>
             {recent[0].orderNo} cancelled · {label(recent[0].batch)} · View history →
@@ -641,7 +601,7 @@ export const KitchenScreen = ({ route, navigation }) => {
 
             {KITCHEN_SEGMENTS.map((seg) => {
               const isActive = stage === seg.key;
-              const tabCount = sum(board[seg.key]);
+              const tabCount = sum(board[seg.key].filter(row => !row.transfer));
               return (
                 <Pressable
                   key={seg.key}
@@ -667,9 +627,9 @@ export const KitchenScreen = ({ route, navigation }) => {
                   accessibilityState={{ selected: isActive }}
                 >
                   <Ionicons
-                    name={seg.icon}
+                    name={isActive ? seg.activeIcon : seg.icon}
                     size={15}
-                    color={isActive ? COLORS.primaryDark : COLORS.textSecondary}
+                    color={isActive ? COLORS.textWhite : COLORS.textSecondary}
                   />
                   <Text style={[s.segmentText, isActive && s.segmentTextActive]} numberOfLines={1}>
                     {seg.label}
@@ -690,6 +650,7 @@ export const KitchenScreen = ({ route, navigation }) => {
 
       {/* Top Search, Filter & Request Controls (mirrors Orders bar) */}
       <View style={s.topControls}>
+        {stage === 'live' && !focusId && <ChillerControls shop={shop} setShop={setShop} rows={board.live} />}
         <View style={s.topBar}>
           <LiquidGlassSurface
             radius={22}
@@ -749,7 +710,7 @@ export const KitchenScreen = ({ route, navigation }) => {
           <PressableScale
             style={[s.requestBtn, busy && { opacity: 0.6 }]}
             disabled={busy}
-            onPress={() => { setForm(true); setRequestDue(''); setError(''); }}
+            onPress={() => { setForm(true); setError(''); }}
             haptic="light"
             accessibilityLabel="Create kitchen request"
           >
@@ -760,7 +721,7 @@ export const KitchenScreen = ({ route, navigation }) => {
       </View>
 
       {!!error && !form && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-      <BlurTargetView ref={blurTargetRef} style={{ flex: 1, overflow: 'hidden' }}>
+      <View style={{ flex: 1, overflow: 'hidden' }}>
         {focusOrder ? (
           <View style={s.focusBanner}>
             <View style={s.focusIconBox}>
@@ -796,7 +757,7 @@ export const KitchenScreen = ({ route, navigation }) => {
               {filters[stage].map((option) => {
                 const selected = option === filter;
                 const optionCount = sum(
-                  board[stage].filter((r) => matchesStageFilter(r, stage, option))
+                  shopRows.filter((r) => matchesStageFilter(r, stage, option))
                 );
                 return (
                   <Pressable
@@ -859,90 +820,50 @@ export const KitchenScreen = ({ route, navigation }) => {
                       : <View key={idx} style={{ flex: 1 }} />)}
                   </View>
                 );
-                if (stage === 'history') return (
-                  <Pressable style={[s.ticket, s.ticketHeader]} accessibilityRole="button" onPress={() => open(item)}>
-                    <CakeThumb uri={getBatchImageUri(item.batch)} />
-                    <View style={{ flex: 1, gap: 3 }}>
-                      <Text style={s.name}>{label(item.batch)}</Text>
-                      <Text style={s.meta}>{item.orderNo || orderTag(item.order)} · {item.cancelled ? 'Cancelled' : 'Ready'} {timeLabel(item.at)}</Text>
-                      <Text style={s.deadline}>{historySummary(item)}</Text>
-                    </View>
-                    {!!item.qty && <Text style={s.amount}>×{item.qty}</Text>}
-                  </Pressable>
-                );
+                if (stage === 'history') {
+                  const isCancelled = Boolean(item.cancelled);
+                  const displayQty = item.qty || item.reverted || item.moved || 0;
+                  return (
+                    <Pressable
+                      style={[s.ticket, s.ticketHeader, isCancelled && s.cancelledTicket]}
+                      accessibilityRole="button"
+                      onPress={() => open(item)}
+                    >
+                      <CakeThumb uri={getBatchImageUri(item.batch)} />
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={s.name}>{label(item.batch)}</Text>
+                        <Text style={[s.meta, isCancelled && { color: COLORS.danger, fontWeight: '700' }]}>
+                          {item.transfer ? 'Transferred' : (item.orderNo || orderTag(item.order)) + ' · ' + (isCancelled ? 'Cancelled' : 'Ready')} {timeLabel(item.at)}
+                        </Text>
+                        <Text style={[s.deadline, isCancelled && { color: COLORS.danger }]}>
+                          {historySummary(item)}
+                        </Text>
+                      </View>
+                      {!!displayQty && (
+                        <Text style={[s.amount, isCancelled && { color: COLORS.danger }]}>
+                          ×{displayQty}
+                        </Text>
+                      )}
+                    </Pressable>
+                  );
+                }
                 return <BakingCard key={item.id + item.batch.revision} row={item}
                   focused={!!focusId} now={lastSync} busy={busy} submit={submit}
+                  cancel={cancelQty => open({ ...item, cancelQty })}
                   uri={getBatchImageUri(item.batch)} open={() => open(item)} />;
               }}
               ListEmptyComponent={<Text style={s.empty}>{loading ? 'Loading kitchen…' :
                 (filter !== 'All' || query || focusId) ? 'No matching cakes' :
                 { baking: 'No cakes to make', live: 'The chiller is empty', history: 'No cakes ready yet' }[stage]}</Text>}
             />
+      </View>
       </BlurTargetView>
 
-      {/* New Request Modal Overlay (renders above bottom tab bar) */}
-      <Modal
+      {/* Multi-Cake Display Stock Request Modal */}
+      <KitchenRequestModal
         visible={form}
-        transparent
-        animationType="slide"
-        onRequestClose={() => !busy && setForm(false)}
-      >
-        <KeyboardAvoidingView
-          style={s.requestModalOverlay}
-          behavior="padding"
-          enabled={Platform.OS !== 'web'}
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => !busy && setForm(false)}
-            accessibilityLabel="Close new request"
-          />
-          <View
-            style={[
-              s.requestModalSheet,
-              { paddingBottom: Math.max(insets.bottom, 12) },
-            ]}
-          >
-            <View style={s.requestModalHeader}>
-              <Text style={s.modalTitle}>Request display stock</Text>
-              <PressableScale
-                disabled={busy}
-                onPress={() => { setForm(false); setError(''); }}
-                style={s.modalCloseBtn}
-                accessibilityLabel="Close new request modal"
-              >
-                <Ionicons name="close" size={18} color={COLORS.textPrimary} />
-              </PressableScale>
-            </View>
-            <ScrollView
-              style={s.requestModalScroll}
-              contentContainerStyle={s.requestModalScrollContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              {form && (
-                <RequestForm
-                  submit={submit}
-                  busy={busy}
-                  error={error}
-                  due={requestDue}
-                  onClearDue={() => setRequestDue('')}
-                  onOpenPicker={() => setRequestPickerOpen(true)}
-                  onClose={() => { setForm(false); setError(''); }}
-                />
-              )}
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      <BookingDateTimeModal
-        visible={requestPickerOpen}
-        onClose={() => setRequestPickerOpen(false)}
-        onConfirm={(date, time) => {
-          setRequestDue(date + ' ' + time);
-          setRequestPickerOpen(false);
-        }}
+        onClose={() => { setForm(false); setError(''); }}
+        onSubmitBatch={submitDisplayBatch}
       />
 
       {/* Liquid Glass Filter Sheet */}
@@ -1004,11 +925,11 @@ export const KitchenScreen = ({ route, navigation }) => {
           <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close cake details" />
           <View style={[s.requestModalSheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
             <View style={s.requestModalHeader}>
-              <Text style={s.modalTitle}>Cake details</Text>
+              <Text style={s.modalTitle}>{activityModal?.cancelQty ? 'Cancel request?' : 'Cake details'}</Text>
               <Button onPress={close}>Close</Button>
             </View>
             {stale && <Text style={s.empty}>This batch changed. Close and reopen it to see the latest quantities.</Text>}
-            {activityModal && !stale && <BatchDetails row={latestRow} now={lastSync} busy={busy} submit={submit}
+            {activityModal && !stale && <BatchDetails cancelQty={activityModal.cancelQty} row={latestRow} now={lastSync} busy={busy} submit={submit}
               close={close} error={error} viewOrder={order => {
                 close();
                 navigation.navigate('Orders', { orderId: order._id });
@@ -1193,9 +1114,20 @@ const s = StyleSheet.create({
     bottom: 0,
     left: 0,
     borderRadius: INNER_SEGMENT_RADIUS,
-    backgroundColor: 'rgba(255, 255, 255, 0.82)',
+    backgroundColor: COLORS.primary,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
+    borderColor: COLORS.primaryDark,
+    ...Platform.select({
+      ios: {
+        shadowColor: COLORS.primaryDark,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.22,
+        shadowRadius: 6,
+      },
+      default: {
+        boxShadow: '0 2px 6px rgba(40, 9, 93, 0.22)',
+      },
+    }),
   },
   segmentBtn: {
     flex: 1,
@@ -1213,11 +1145,11 @@ const s = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   segmentTextActive: {
-    color: COLORS.primaryDark,
+    color: COLORS.textWhite,
     fontWeight: '700',
   },
   segCountBadge: {
-    backgroundColor: COLORS.surfaceAlt,
+    backgroundColor: COLORS.primaryLight,
     borderRadius: 9,
     minWidth: 18,
     height: 18,
@@ -1226,7 +1158,7 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   segCountBadgeActive: {
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.textWhite,
   },
   segCountText: {
     ...TYPE.tabular,
@@ -1235,7 +1167,7 @@ const s = StyleSheet.create({
     color: COLORS.primaryDark,
   },
   segCountTextActive: {
-    color: COLORS.textWhite,
+    color: COLORS.primaryDark,
   },
   topControls: {
     zIndex: 20,
@@ -1374,6 +1306,29 @@ const s = StyleSheet.create({
   input,
   qty: { ...input, ...TYPE.headline, textAlign: 'center', width: 66 },
   ticket: { padding: 16, borderRadius: 18, backgroundColor: COLORS.surface, gap: 10, marginBottom: 10, borderWidth: 1, borderColor: COLORS.borderLight, ...SHADOWS.sm },
+  cancelledTicket: {
+    backgroundColor: '#FFF7F7',
+    borderColor: COLORS.dangerBorder,
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.danger,
+  },
+  cancelledPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: COLORS.dangerLight,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+  },
+  cancelledPillText: {
+    ...TYPE.caption,
+    fontWeight: '700',
+    color: COLORS.danger,
+  },
   ticketHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   thumbBox: {
     overflow: 'hidden',

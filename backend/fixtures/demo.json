@@ -98,6 +98,10 @@
         {
           "weight": "1 kg",
           "price": 900
+        },
+        {
+          "weight": "2 kg",
+          "price": 1800
         }
       ],
       "_id": 10
@@ -119,6 +123,10 @@
         {
           "weight": "1 kg",
           "price": 950
+        },
+        {
+          "weight": "2 kg",
+          "price": 1900
         }
       ],
       "_id": 11
@@ -159,8 +167,8 @@
   ],
   "orders": [
     {
-      "orderNumber": 101,
-      "orderNo": "ORD-101",
+      "orderNumber": 1000,
+      "orderNo": "ORD-1000",
       "table": "Table 4",
       "name": "Aarav Sharma",
       "phone": "+91 98765 43210",
@@ -189,8 +197,8 @@
       "_id": 15
     },
     {
-      "orderNumber": 102,
-      "orderNo": "ORD-102",
+      "orderNumber": 1001,
+      "orderNo": "ORD-1001",
       "table": "Takeaway",
       "name": "Priya Nambiar",
       "phone": "+91 94471 22890",
@@ -212,8 +220,8 @@
       "_id": 16
     },
     {
-      "orderNumber": 103,
-      "orderNo": "ORD-103",
+      "orderNumber": 1002,
+      "orderNo": "ORD-1002",
       "table": "Table 2",
       "name": "Rohan Verma",
       "phone": "+91 98200 11234",

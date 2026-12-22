@@ -8,7 +8,7 @@ from ..common import fail, now, oid, response
 from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert, update
 from ..models.menu import (
-    CATEGORY_ORDER, by_name, is_device_image, item_values, prune_categories,
+    CATEGORY_ORDER, custom_weights, by_name, is_device_image, item_values, prune_categories,
     reference_photo_urls, remove_missing_photo_references, set_cover_image,
 )
 from ..services.storage import upload_image
@@ -36,7 +36,9 @@ def menu_response(database, *, include_all, include_references=False):
         for b in database.kitchen.find({"$or": [
             {"available": {"$gt": 0}}, {"orderId": None, "pending": {"$gt": 0}},
             {"orderId": None, "cooking": {"$gt": 0}},
-        ]}, {"itemId": 1, "variant": 1, "available": 1, "pending": 1, "cooking": 1, "orderId": 1}):
+        ]}, {"location": 1, "itemId": 1, "variant": 1, "available": 1, "pending": 1, "cooking": 1, "orderId": 1}):
+            if b.get("location", "main") != "main":
+                continue
             if not b.get("orderId"):
                 stock[b["itemId"], b["variant"], "baking"] += b["pending"] + b["cooking"]
             stock[b["itemId"], b["variant"]] += b["available"]
@@ -50,10 +52,15 @@ def menu_response(database, *, include_all, include_references=False):
             item["name"] = name[:-5].rstrip() or name
         item["bakingStock"] = stock[item["_id"], "", "baking"]
         item["stock"] = stock[item["_id"], ""]
-        for variant in item.get("variants") or []:
+        item["customWeights"] = custom_weights(item)
+        stored = item.get("variants") or []
+        counted = set()
+        for variant in stored + item["customWeights"]:
             variant["bakingStock"] = stock[item["_id"], variant["weight"], "baking"]
             variant["stock"] = stock[item["_id"], variant["weight"]]
-            item["stock"] += variant["stock"]
+            if variant["weight"] not in counted:
+                counted.add(variant["weight"])
+                item["stock"] += variant["stock"]
         if is_device_image(item.get("image")):
             item["image"] = ""
         grouped[item["categoryId"]].append(item)

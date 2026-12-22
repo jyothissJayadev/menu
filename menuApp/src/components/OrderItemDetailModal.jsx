@@ -29,13 +29,17 @@ const OrderItemDetailModalContent = ({
   onRemoveFromCart,
 }) => {
   const hasVariants = Boolean(item && Array.isArray(item.variants) && item.variants.length > 0);
-  const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
+  const custom = item.customWeights || [];
+  const presets = item.variants || [];
+  const choices = [...presets, ...custom];
+  const [selectedVariantIndex, setSelectedVariantIndex] = useState(item.startCustom ? presets.length : 0);
+  const customIndex = selectedVariantIndex - presets.length;
   const [quantity, setQuantity] = useState(() => {
-    const id = hasVariants ? `${item._id}_${item.variants[0].weight}` : String(item._id);
+    const id = hasVariants ? `${item._id}_${choices[selectedVariantIndex].weight}` : String(item._id);
     return cart.find((line) => line.id === id)?.quantity ?? 1;
   });
 
-  const currentVariant = hasVariants ? item.variants[selectedVariantIndex] || item.variants[0] : null;
+  const currentVariant = hasVariants ? choices[selectedVariantIndex] : null;
   const hasSingleOffer = !hasVariants && Boolean(item.offer) && Boolean(item.offerPrice);
   const currentPrice = currentVariant
     ? Number(currentVariant.offerPrice || currentVariant.price)
@@ -54,7 +58,7 @@ const OrderItemDetailModalContent = ({
 
   const handleSelectVariant = (idx) => {
     setSelectedVariantIndex(idx);
-    const nextVariant = item.variants[idx] || null;
+    const nextVariant = choices[idx] || null;
     const nextCartId = nextVariant ? `${item._id}_${nextVariant.weight}` : String(item._id);
     const nextExisting = cart.find((c) => c.id === nextCartId);
     setQuantity(nextExisting ? nextExisting.quantity : 1);
@@ -165,7 +169,37 @@ const OrderItemDetailModalContent = ({
                         </TouchableOpacity>
                       );
                     })}
+                    {custom.length > 0 && (
+                      <TouchableOpacity
+                        style={[styles.variantCard, customIndex >= 0 && styles.variantCardActive]}
+                        onPress={() => handleSelectVariant(Math.max(presets.length, selectedVariantIndex))}>
+                        <Text style={[styles.variantWeight, customIndex >= 0 && styles.variantTextActive]}>
+                          Custom weight
+                        </Text>
+                        <Text style={[styles.variantPrice, customIndex >= 0 && styles.variantPriceActive]}>
+                          {customIndex >= 0 ? '₹' + currentPrice : '1.5–5 kg'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
+                  {customIndex >= 0 && (
+                    <View style={styles.qtySection}>
+                      <Text style={styles.qtyLabel}>Weight</Text>
+                      <View style={styles.stepper}>
+                        <TouchableOpacity accessibilityLabel="Decrease weight" hitSlop={6}
+                          style={[styles.stepBtn, customIndex === 0 && styles.stepBtnDisabled]}
+                          disabled={customIndex === 0} onPress={() => handleSelectVariant(selectedVariantIndex - 1)}>
+                          <Ionicons name="remove" size={16} color={COLORS.primaryDark} />
+                        </TouchableOpacity>
+                        <Text style={styles.qtyLabel}>{currentVariant.weight}</Text>
+                        <TouchableOpacity accessibilityLabel="Increase weight" hitSlop={6}
+                          style={[styles.stepBtn, customIndex === custom.length - 1 && styles.stepBtnDisabled]}
+                          disabled={customIndex === custom.length - 1} onPress={() => handleSelectVariant(selectedVariantIndex + 1)}>
+                          <Ionicons name="add" size={16} color={COLORS.primaryDark} />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
                 </View>
               )}
 

@@ -103,6 +103,12 @@ const MenuItemCard = ({ item, onAdd, cart, updateQuantity, onOpenDetail }) => {
                   </button>
                 );
               })}
+              {item.customWeights?.length > 0 && (
+                <button type="button" className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-primary text-primary cursor-pointer"
+                  onClick={() => onOpenDetail({ id: item.id, weight: item.customWeights[0].weight })}>
+                  Custom weight
+                </button>
+              )}
             </div>
           )}
         </div>

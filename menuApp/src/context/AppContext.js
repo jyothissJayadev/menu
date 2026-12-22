@@ -2,6 +2,7 @@
 import React, { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
 import { Alert, Platform } from 'react-native';
 import * as api from '../services/api';
+import { isActiveOrder } from '../productionBoard';
 import { ENV } from '../config/env';
 import { useToast } from './ToastContext';
 
@@ -34,16 +35,41 @@ export const AppProvider = ({ children, signOut }) => {
     }
   }, []);
 
+  const [currentUser, setCurrentUser] = useState(() => api.getCurrentUser());
+  const shop = currentUser?.activeShop || 'main';
+  const [savingShop, setSavingShop] = useState(false);
+  const [orderFilter, setOrderFilter] = useState(null);
+  const orderShop = orderFilter ?? shop;
+  const [previousShop, setPreviousShop] = useState(shop);
+  if (shop !== previousShop) {
+    setPreviousShop(shop);
+    setOrderFilter(null);
+  }
+
+  async function changeShop(next) {
+    if (savingShop || next === shop) return;
+    setSavingShop(true);
+    try {
+      const profile = await api.selectActiveShop(next);
+      setCurrentUser(profile);
+      showToast('Active shop changed to ' + (profile.activeShop === 'new' ? 'New' : 'Main'));
+    } catch (error) {
+      showToast(error.message || 'Could not switch shops', 'error');
+    } finally {
+      setSavingShop(false);
+    }
+  }
   const stock = useMemo(() => {
     const counts = new Map();
     for (const b of batches) {
       for (const key of [b.itemId, JSON.stringify([b.itemId, b.variant])]) {
-        counts.set(key, (counts.get(key) || 0) + b.available);
+        const id = (b.location || 'main') + ':' + key;
+        counts.set(id, (counts.get(id) || 0) + b.available);
       }
     }
-    return (id, variant) => counts.get(variant === undefined ? id : JSON.stringify([id, variant])) || 0;
-  }, [batches]);
-  const [currentUser, setCurrentUser] = useState(() => api.getCurrentUser());
+    return (id, variant, location = shop) =>
+      counts.get(location + ':' + (variant === undefined ? id : JSON.stringify([id, variant]))) || 0;
+  }, [batches, shop]);
   const [loading, setLoading] = useState(true);
   const [activeStatusFilter, setActiveStatusFilter] = useState('all');
   const [isLiveConnected, setIsLiveConnected] = useState(false);
@@ -271,21 +297,11 @@ export const AppProvider = ({ children, signOut }) => {
     );
     const total = completedToday.reduce((sum, order) => sum + (order.total || 0), 0);
     const durations = completedToday.filter((order) => order.durationMinutes > 0).map((order) => order.durationMinutes);
-    const unfulfilledCakesCount = orders
-      .filter((order) => !['delivered', 'cancelled'].includes(order.status))
-      .reduce(
-        (sum, order) =>
-          sum +
-          (Array.isArray(order.items)
-            ? order.items.reduce((itemSum, item) => itemSum + (Number(item.qty) || 0), 0)
-            : 0),
-        0
-      );
     return {
       todayRevenue: total,
       totalOrdersToday: completedToday.length,
       pendingCount: orders.filter((order) => order.status === 'pending').length,
-      unfulfilledCakesCount,
+      activeOrderCount: orders.filter(isActiveOrder).length,
       cookingCount: orders.filter((order) => ['cooking', 'preparing'].includes(order.status)).length,
       completedCount: orders.filter((order) => ['ready', 'completed', 'served'].includes(order.status)).length,
       deliveredCount: orders.filter((order) => order.status === 'delivered').length,
@@ -339,7 +355,7 @@ export const AppProvider = ({ children, signOut }) => {
     refreshData,
     categories,
     items,
-    orders, batches, stock, refreshBoard, lastSync,
+    orders, batches, shop, changeShop, savingShop, orderShop, setOrderFilter, stock, refreshBoard, lastSync,
     customers: derivedCustomers,
     todayOrders,
     activeStatusFilter,

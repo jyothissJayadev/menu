@@ -1,3 +1,6 @@
+import { ShopSelector } from '../components/ChillerControls';
+import { inShop, orderShopName, matchesOrderReference, orderReference } from '../productionBoard';
+import { PaymentLabel } from '../components/Billing';
 // src/screens/HistoryScreen.jsx
 import React, { useState, useMemo } from 'react';
 import {
@@ -23,8 +26,11 @@ import { StatusBadge } from '../components/StatusBadge';
 import { OrderDetailModal } from '../components/OrderDetailModal';
 
 export const HistoryScreen = ({ embedded = false }) => {
+  const [scope, setScope] = useState('all');
   const { orders, customers } = useApp();
-  const blurTargetRef = useScreenBlurTarget();
+  const blurTargetRef = useScreenBlurTarget(!embedded);
+  const TargetWrap = embedded ? View : BlurTargetView;
+  const targetWrapProps = embedded ? {} : { ref: blurTargetRef };
   const [activeSegment, setActiveSegment] = useState('orders'); // 'orders' | 'customers'
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -33,8 +39,10 @@ export const HistoryScreen = ({ embedded = false }) => {
   // Filtered past orders
   const filteredPastOrders = useMemo(() => {
     return orders.filter((order) => {
+      if (!inShop(order, scope)) return false;
       if (!['delivered', 'cancelled'].includes(order.status)) return false;
       // Status filter
+      if (statusSubFilter === 'Due' && !order.balanceDue) return false;
       if (statusSubFilter === 'delivered' && order.status !== 'delivered') return false;
       if (statusSubFilter === 'cancelled' && order.status !== 'cancelled') return false;
 
@@ -42,14 +50,15 @@ export const HistoryScreen = ({ embedded = false }) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
-          (order.orderNo || '').toLowerCase().includes(q) ||
+          matchesOrderReference(order, q) ||
           (order.customerName || order.name || '').toLowerCase().includes(q) ||
-          (order.phone || '').includes(q)
+          (order.phone || '').includes(q) ||
+          (order.additionalPhone || '').includes(q)
         );
       }
       return true;
     }).sort((a, b) => Date.parse(b.updatedAt || b.startTime) - Date.parse(a.updatedAt || a.startTime));
-  }, [orders, statusSubFilter, searchQuery]);
+  }, [orders, scope, statusSubFilter, searchQuery]);
 
   // Group orders strictly by date for section separation
   const dateSectionedOrders = useMemo(() => {
@@ -129,8 +138,9 @@ export const HistoryScreen = ({ embedded = false }) => {
     <Wrapper style={[styles.safeArea, embedded && styles.safeAreaEmbedded]}>
       {!embedded && <Header />}
 
-      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+      <TargetWrap {...targetWrapProps} style={{ flex: 1 }}>
 
+      {activeSegment === 'orders' && <ShopSelector includeAll value={scope} onChange={setScope} />}
       {/* Segmented Controller */}
       <View style={styles.segmentContainer}>
         <TouchableOpacity
@@ -196,7 +206,7 @@ export const HistoryScreen = ({ embedded = false }) => {
         <>
           {/* Subfilter pills */}
           <View style={styles.filterPillsRow}>
-            {['all', 'delivered', 'cancelled'].map((st) => (
+            {['all', 'delivered', 'cancelled', 'Due'].map((st) => (
               <TouchableOpacity
                 key={st}
                 style={[
@@ -247,7 +257,7 @@ export const HistoryScreen = ({ embedded = false }) => {
                   <View>
                     <View style={styles.orderIdentRow}>
                       <Text style={styles.dailyBadgeText}>
-                        #{item.orderNumber || item.orderNo?.replace('ORD-', '') || '101'}
+                        {orderReference(item)} · {orderShopName(item)}
                       </Text>
                     </View>
                     <Text style={styles.dateText}>
@@ -273,7 +283,7 @@ export const HistoryScreen = ({ embedded = false }) => {
                 </Text>
 
                 <View style={styles.cardFooter}>
-                  <Text style={styles.amountText}>₹{item.total}</Text>
+                  <View><Text style={styles.amountText}>₹{item.total}</Text><PaymentLabel order={item} /></View>
                   <View style={styles.viewDetailsRow}>
                     <Text style={styles.viewDetailsText}>View Receipt</Text>
                     <Ionicons name="chevron-forward" size={14} color={COLORS.primary} />
@@ -366,7 +376,7 @@ export const HistoryScreen = ({ embedded = false }) => {
         onClose={() => setSelectedOrder(null)}
         receipt
       />
-      </BlurTargetView>
+      </TargetWrap>
     </Wrapper>
   );
 };

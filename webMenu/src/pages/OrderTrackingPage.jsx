@@ -58,7 +58,7 @@ export const OrderTrackingPage = () => {
 
   const isCancelled = order?.status === "cancelled";
   const activeIndex = order ? getStepIndex(order.status) : 0;
-  const displayOrderNumber = order?.orderNumber || order?.orderNo?.replace("ORD-", "") || "101";
+  const displayOrderNumber = order?.orderNumber || order?.orderNo?.replace("ORD-", "") || "—";
 
   if (loading) {
     return <LavinoLoadingScreen subtitle={`Connecting to kitchen for #${orderId}`} />;
@@ -105,7 +105,7 @@ export const OrderTrackingPage = () => {
                   Order #{displayOrderNumber}
                 </span>
                 <span className="text-xs font-medium text-primary-border truncate tabular-nums">
-                  {order.orderNo || `ORD-${displayOrderNumber}`}
+                  {order.orderNo}
                 </span>
               </div>
               <p className="text-xs text-primary-light/85 mt-0.5">

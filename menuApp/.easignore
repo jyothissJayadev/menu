@@ -1,0 +1,16 @@
+node_modules/
+.expo/
+.vercel/
+.env*
+.claude/
+dist/
+android-export/
+android/
+ios/
+*.log
+*.keystore
+*.jks
+*.p8
+*.p12
+credentials.json
+/releases/

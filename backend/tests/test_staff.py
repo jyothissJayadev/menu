@@ -55,6 +55,13 @@ class StaffTests(unittest.TestCase):
             self.assertEqual(profile["role"], role)
             self.assertTrue(profile["lastLogin"])
             self.assertEqual(profile["photo"], data["photo"])
+            self.assertEqual(profile["activeShop"], "main")
+            me = path + "/me"
+            self.assertEqual(client.patch(me, json={"activeShop": "new"}).status_code, 401)
+            self.assertEqual(client.patch(me, headers=staff, json={"activeShop": "other"}).status_code, 400)
+            profile = client.patch(me, headers=staff, json={"activeShop": "new", "id": "lavino"}).json()
+            self.assertEqual(profile["activeShop"], "new")
+            self.assertEqual(client.get(me, headers=headers).json()["activeShop"], "main")
             self.assertEqual(client.post(path, headers=staff, json=data).status_code, 403)
             refresh = {"refreshToken": session["refreshToken"]}
             self.assertEqual(client.post("/api/auth/refresh", json=refresh).json()["user"], profile)

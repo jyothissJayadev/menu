@@ -59,7 +59,7 @@ export const CheckoutPage = () => {
   const inventory = line => {
     const item = menuItems.find(i => i.id === (line.originalItemId || line.id));
     const weight = line.variant || line.selectedVariant?.weight;
-    const match = weight ? item?.variants.find(v => v.weight === weight) : item;
+    const match = weight ? item?.variants.concat(item.customWeights || []).find(v => v.weight === weight) : item;
     return { live: match?.stock || 0, baking: match?.bakingStock || 0 };
   };
   React.useEffect(() => {

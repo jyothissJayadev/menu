@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lavino",
     "slug": "menuApp",
-    "version": "1.0.3",
+    "version": "1.0.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -20,11 +20,12 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "design.atomics.lavino.staff",
-      "versionCode": 6,
+      "versionCode": 8,
       "softwareKeyboardLayoutMode": "pan"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "output": "single"
     },
     "plugins": [
       "expo-secure-store",

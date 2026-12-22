@@ -210,7 +210,7 @@ export const AppNavigator = () => {
       <NavigationContainer>
         <Tab.Navigator
           tabBar={(props) => (
-            <FloatingLiquidTabBar {...props} pendingCount={stats.unfulfilledCakesCount} />
+            <FloatingLiquidTabBar {...props} pendingCount={stats.activeOrderCount} />
           )}
           screenOptions={{
             headerShown: false,

@@ -1,3 +1,5 @@
+import { ShopSelector } from '../components/ChillerControls';
+import { inShop, orderShopName, displayOrderNumber } from '../productionBoard';
 // src/screens/AnalyticsScreen.jsx
 import React, { useMemo, useState } from 'react';
 import {
@@ -20,7 +22,7 @@ import { LiquidFilterSheet } from '../components/LiquidFilterSheet';
 import { OrderDetailModal } from '../components/OrderDetailModal';
 import { PressableScale } from '../components/PressableScale';
 
-const COLLECTED_STATUSES = ['delivered', 'completed', 'served'];
+import { COLLECTED_STATUSES, summarizeOrders, financePage, paymentSummary } from '../financeOrders';
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -105,16 +107,6 @@ function formatDisplayDate(iso, todayISO) {
   if (iso === todayISO) return `Today · ${day} ${MONTH_SHORT[month - 1]}`;
   if (iso === shiftISO(todayISO, -1)) return `Yesterday · ${day} ${MONTH_SHORT[month - 1]}`;
   return `${day} ${MONTH_SHORT[month - 1]} ${year}`;
-}
-
-function getOrderTimestamp(order) {
-  if (COLLECTED_STATUSES.includes(order.status)) {
-    const deliveredEntry = [...(order.history || [])]
-      .reverse()
-      .find((entry) => COLLECTED_STATUSES.includes(String(entry?.status || '').toLowerCase()));
-    if (deliveredEntry?.at) return deliveredEntry.at;
-  }
-  return order.deliveredAt || order.createdAt || order.startTime;
 }
 
 function formatRupeesParts(amount) {
@@ -238,9 +230,13 @@ function FinanceCurveChart({ values, xLabels }) {
 }
 
 export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
-  const { orders } = useApp();
+  const { orders: allOrders } = useApp();
+  const [shopScope, setShopScope] = useState('all');
+  const orders = useMemo(() => allOrders.filter(order => inShop(order, shopScope)), [allOrders, shopScope]);
   const insets = useSafeAreaInsets();
-  const blurTargetRef = useScreenBlurTarget();
+  const blurTargetRef = useScreenBlurTarget(!embedded);
+  const TargetWrap = embedded ? View : BlurTargetView;
+  const targetWrapProps = embedded ? {} : { ref: blurTargetRef };
 
   const [todayISO] = useState(() => toISTDateISO(Date.now()));
   const { year: todayYear, month: todayMonth } = useMemo(() => parseISODate(todayISO), [todayISO]);
@@ -342,41 +338,11 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
   };
 
   // Orders & Collections in the selected period
-  const periodSummary = useMemo(() => {
-    const inPeriod = [];
-    const collected = [];
-    const pending = [];
-
-    for (const order of orders) {
-      if (order.status === 'cancelled') continue;
-      const ts = getOrderTimestamp(order);
-      const iso = toISTDateISO(ts);
-      if (iso < activeRange.startISO || iso > activeRange.endISO) continue;
-      const row = { ...order, _periodTs: ts, _periodISO: iso };
-      inPeriod.push(row);
-      if (COLLECTED_STATUSES.includes(order.status)) {
-        collected.push(row);
-      } else {
-        pending.push(row);
-      }
-    }
-
-    collected.sort((a, b) => new Date(b._periodTs).getTime() - new Date(a._periodTs).getTime());
-    inPeriod.sort((a, b) => new Date(b._periodTs).getTime() - new Date(a._periodTs).getTime());
-
-    const collectedTotal = collected.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
-    const pendingTotal = pending.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
-    const avgOrder = collected.length > 0 ? Math.round(collectedTotal / collected.length) : 0;
-
-    return {
-      collected,
-      inPeriod,
-      pending,
-      collectedTotal,
-      pendingTotal,
-      avgOrder,
-    };
-  }, [orders, activeRange]);
+  const receipts = useMemo(() => paymentSummary(orders, activeRange, toISTDateISO), [orders, activeRange]);
+  const periodSummary = useMemo(
+    () => summarizeOrders(orders, activeRange, toISTDateISO),
+    [orders, activeRange]
+  );
 
   // Smooth chart buckets for Day / Week / Month
   const chartModel = useMemo(() => {
@@ -470,10 +436,73 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
     [orderListFilter, periodSummary.collected, periodSummary.inPeriod]
   );
 
+  const scope = [shopScope, periodMode, activeRange.startISO, activeRange.endISO, orderListFilter].join('/');
+  const [cursor, setCursor] = useState({ scope, page: 1 });
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const listRef = React.useRef(null);
+  const bodyY = React.useRef(0);
+  const headerY = React.useRef(0);
+  const { page, pages, rows, first, last } = useMemo(
+    () => financePage(displayedOrders, cursor.scope === scope ? cursor.page : 1),
+    [displayedOrders, cursor, scope]
+  );
+  if (cursor.scope !== scope || cursor.page !== page) {
+    setCursor({ scope, page });
+  }
+
+  const changePage = next => {
+    setJumpOpen(false);
+    setCursor({ scope, page: next });
+    listRef.current?.scrollTo({ y: Math.max(0, bodyY.current + headerY.current - insets.top - 8), animated: false });
+  };
+
+  const pager = pages > 1 && (
+    <View style={styles.pager}>
+      <Text style={styles.pageRange}>
+        {first}–{last} of {displayedOrders.length.toLocaleString('en-IN')} orders
+      </Text>
+      <View style={styles.pageButtons}>
+        {[
+          ['First', 1, 'play-skip-back'],
+          ['Previous', page - 1, 'chevron-back'],
+          ['Next', page + 1, 'chevron-forward'],
+          ['Last', pages, 'play-skip-forward'],
+        ].map(([label, target, icon], index) => {
+          const disabled = target === page || target < 1 || target > pages;
+          return (
+            <React.Fragment key={label}>
+              {index === 2 && (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Page ${page} of ${pages}. Jump to page`}
+                  style={styles.jumpButton}
+                  onPress={() => setJumpOpen(true)}
+                >
+                  <Text style={styles.pageNumber}>Page {page} of {pages}</Text>
+                  <Ionicons name="chevron-down" size={14} color={COLORS.primaryDark} />
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={label + ' page'}
+                accessibilityState={{ disabled }}
+                disabled={disabled}
+                onPress={() => changePage(target)}
+                style={[styles.pageButton, disabled && { opacity: 0.3 }]}
+              >
+                <Ionicons name={icon} size={17} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            </React.Fragment>
+          );
+        })}
+      </View>
+    </View>
+  );
+
   const dateSections = useMemo(() => {
     if (periodMode === 'day') return [];
     const groups = new Map();
-    for (const ord of displayedOrders) {
+    for (const ord of rows) {
       const iso = ord._periodISO;
       if (!groups.has(iso)) {
         const weekday = WEEKDAYS_SHORT[getWeekdayIndexMon0(iso)];
@@ -484,21 +513,17 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
             : iso === shiftISO(todayISO, -1)
             ? `Yesterday · ${day} ${MONTH_SHORT[month - 1]}`
             : `${weekday} · ${day} ${MONTH_SHORT[month - 1]}`;
-        groups.set(iso, { iso, title, orders: [], collectedTotal: 0 });
+        groups.set(iso, { iso, title, orders: [], ...periodSummary.days.get(iso) });
       }
-      const grp = groups.get(iso);
-      grp.orders.push(ord);
-      if (COLLECTED_STATUSES.includes(ord.status)) {
-        grp.collectedTotal += Number(ord.total) || 0;
-      }
+      groups.get(iso).orders.push(ord);
     }
-    return [...groups.values()].sort((a, b) => b.iso.localeCompare(a.iso));
-  }, [periodMode, displayedOrders, todayISO]);
+    return [...groups.values()];
+  }, [periodMode, rows, todayISO, periodSummary.days]);
 
   const draftWeekBounds = getWeekBounds(draftWeekISO);
 
   const renderOrderRow = (ord) => {
-    const orderNum = ord.orderNumber || ord.orderNo?.replace('ORD-', '') || '101';
+    const orderNum = displayOrderNumber(ord);
     const dt = new Date(ord._periodTs);
     const timeStr = Number.isNaN(dt.getTime())
       ? ''
@@ -522,7 +547,7 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
       >
         <View style={styles.orderRowTop}>
           <View style={styles.orderRowLeft}>
-            <Text style={styles.orderNumberText}>#{orderNum}</Text>
+            <Text style={styles.orderNumberText}>#{orderNum} · {orderShopName(ord)}</Text>
             <Text style={styles.orderCustomerText} numberOfLines={1}>
               {ord.customerName || ord.name || 'Customer'}
             </Text>
@@ -537,7 +562,7 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
         <View style={styles.orderRowBottom}>
           <Text style={styles.orderTimeText}>{timeStr}</Text>
           <View style={styles.orderAmountWrap}>
-            <Text style={styles.orderAmountHint}>{isCollected ? 'Collected' : 'Expected'}</Text>
+            <Text style={styles.orderAmountHint}>{isCollected ? 'Delivered' : 'Expected'}</Text>
             <Text
               style={[
                 styles.orderAmountText,
@@ -554,8 +579,9 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
 
   return (
     <View style={[styles.screen, embedded && styles.screenEmbedded]}>
-      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+      <TargetWrap {...targetWrapProps} style={{ flex: 1 }}>
         <ScrollView
+          ref={listRef}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 104 }}
         >
@@ -593,7 +619,7 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
               </PressableScale>
             </View>
 
-            {/* Big Amount Collected Display */}
+            <ShopSelector includeAll value={shopScope} onChange={setShopScope} />
             <View style={styles.heroAmountBlock}>
               <View style={styles.heroAmountRow}>
                 <Text style={styles.heroCurrency}>₹</Text>
@@ -643,13 +669,13 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
           </View>
 
           {/* Lower Content: Summary Metrics + Collected Orders */}
-          <View style={styles.body}>
+          <View style={styles.body} onLayout={e => { bodyY.current = e.nativeEvent.layout.y; }}>
             <View style={styles.summaryRow}>
               <View style={styles.summaryCard}>
                 <View style={[styles.summaryIconBox, { backgroundColor: COLORS.successLight }]}>
                   <Ionicons name="cash-outline" size={17} color={COLORS.success} />
                 </View>
-                <Text style={styles.summaryLabel}>Amount Collected</Text>
+                <Text style={styles.summaryLabel}>Delivered sales</Text>
                 <Text style={styles.summaryValue}>
                   ₹{periodSummary.collectedTotal.toLocaleString('en-IN')}
                 </Text>
@@ -666,7 +692,7 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
                 <Text style={styles.summaryLabel}>Total Orders</Text>
                 <Text style={styles.summaryValue}>{periodSummary.inPeriod.length}</Text>
                 <Text style={styles.summaryMeta}>
-                  {periodSummary.pending.length > 0
+                  {periodSummary.pendingCount > 0
                     ? `₹${periodSummary.pendingTotal.toLocaleString('en-IN')} in progress`
                     : periodSummary.avgOrder > 0
                     ? `Avg ₹${periodSummary.avgOrder.toLocaleString('en-IN')}`
@@ -675,12 +701,21 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
               </View>
             </View>
 
+            <View style={[styles.summaryCard, { flex: 0, marginBottom: 16 }]}>
+              <Text style={styles.summaryLabel}>Net collections · selected period</Text>
+              <Text style={styles.summaryValue}>₹{receipts.net.toLocaleString('en-IN')}</Text>
+              <Text style={styles.summaryMeta}>Cash ₹{receipts.cash} · UPI ₹{receipts.upi} · Card ₹{receipts.card}</Text>
+              <Text style={styles.summaryMeta}>Refunds ₹{receipts.refunds}</Text>
+              <Text style={styles.summaryMeta}>Gross delivered ₹{receipts.gross} · Discounts ₹{receipts.discounts}</Text>
+              <Text style={styles.summaryMeta}>All orders now · ₹{receipts.outstanding} due · ₹{receipts.refundDue} to refund</Text>
+            </View>
+
             {/* Orders List Header + Switcher */}
-            <View style={styles.listHeaderRow}>
+            <View style={styles.listHeaderRow} onLayout={e => { headerY.current = e.nativeEvent.layout.y; }}>
               <Text style={styles.listHeading}>Orders in Period</Text>
               <View style={styles.toggleRow}>
                 {[
-                  { key: 'collected', label: `Collected (${periodSummary.collected.length})` },
+                  { key: 'collected', label: `Delivered (${periodSummary.collected.length})` },
                   { key: 'all', label: `All (${periodSummary.inPeriod.length})` },
                 ].map((opt) => {
                   const active = orderListFilter === opt.key;
@@ -703,16 +738,17 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
               </View>
             </View>
 
+            {pager}
             {displayedOrders.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="wallet-outline" size={34} color={COLORS.textLight} />
-                <Text style={styles.emptyTitle}>No collections in this period</Text>
+                <Text style={styles.emptyTitle}>No orders in this view</Text>
                 <Text style={styles.emptySub}>
                   Tap the calendar icon at the top right to switch Day, Week, or Month.
                 </Text>
               </View>
             ) : periodMode === 'day' ? (
-              <View style={styles.ordersStack}>{displayedOrders.map(renderOrderRow)}</View>
+              <View style={styles.ordersStack}>{rows.map(renderOrderRow)}</View>
             ) : (
               <View style={styles.sectionsStack}>
                 {dateSections.map((section) => (
@@ -725,8 +761,7 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
                         <Text style={styles.dateSeparatorTitle}>{section.title}</Text>
                       </View>
                       <Text style={styles.dateSeparatorMeta}>
-                        {section.orders.length}{' '}
-                        {section.orders.length === 1 ? 'order' : 'orders'} · ₹
+                        {orderListFilter === 'all' ? section.count : section.collectedCount} total · ₹
                         {section.collectedTotal.toLocaleString('en-IN')}
                       </Text>
                     </View>
@@ -737,9 +772,37 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
                 ))}
               </View>
             )}
+            {pager}
           </View>
         </ScrollView>
-      </BlurTargetView>
+      </TargetWrap>
+
+      <LiquidFilterSheet
+        visible={jumpOpen}
+        onClose={() => setJumpOpen(false)}
+        title="Jump to page"
+        subtitle={activeRange.label}
+      >
+        <ScrollView>
+          {jumpOpen && Array.from({ length: pages }, (_, index) => {
+            const target = index + 1;
+            const { first, last } = financePage(displayedOrders, target);
+            return (
+              <TouchableOpacity
+                key={target}
+                accessibilityRole="button"
+                accessibilityState={{ selected: target === page }}
+                style={[styles.jumpRow, target === page && styles.toggleChipActive]}
+                onPress={() => changePage(target)}
+              >
+                <Text style={styles.pageNumber}>Page {target}</Text>
+                <Text style={styles.pageRange}>Orders {first}–{last}</Text>
+                <Ionicons name={target === page ? 'checkmark' : 'chevron-forward'} size={16} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </LiquidFilterSheet>
 
       {/* Calendar / Day-Week-Month Period Picker Sheet */}
       <LiquidFilterSheet
@@ -1176,7 +1239,15 @@ const styles = StyleSheet.create({
     color: COLORS.textLight,
     marginTop: 3,
   },
+  pager: { gap: 6, marginVertical: 12 },
+  pageRange: { ...TYPE.caption, textAlign: 'center', color: COLORS.textSecondary },
+  pageButtons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  pageNumber: { ...TYPE.subhead, ...TYPE.tabular, fontWeight: '700', color: COLORS.textPrimary, flexShrink: 1 },
+  jumpButton: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 3, minHeight: 44 },
+  jumpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14, borderRadius: 12 },
+  pageButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.primarySoft, borderRadius: 14 },
   listHeaderRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { kitchenActivity, receiptActivity, dayKey, deliveryList, orderActivity, orderTiming, pickupDay, pickupAt, productionBoard, sectionsFor } from '../src/productionBoard.js';
+import { inShop, orderShopName, orderReference, matchesOrderReference, displayOrderNumber, isActiveOrder, kitchenActivity, receiptActivity, dayKey, deliveryList, orderActivity, orderTiming, pickupDay, pickupAt, productionBoard, sectionsFor } from '../src/productionBoard.js';
 
 const now = Date.parse('2026-12-19T19:10:00+05:30');
 const order = { _id: 'a', orderNo: 'ORD-8', createdAt: new Date(now).toISOString(), date: '2026-12-20', time: '12:10 AM' };
@@ -47,8 +47,9 @@ test('orders always finish 30 minutes early across midnight and display deadline
   assert.equal(dayKey(baking[0].at), '2026-12-19');
   assert.equal(pickupAt(order) - baking[0].at, 1800000);
   const manual = productionBoard([{ ...batch, orderId: null, due: '2026-12-20 12:05 AM' }], [order]);
-  assert.equal(sectionsFor(manual.baking, 'baking', now, {}, false)[0].data.length, 0);
-  assert.equal(sectionsFor(manual.baking, 'baking', now, {}, true)[0].data.length, 1);
+  assert.equal(sectionsFor(manual.baking, 'baking', now, {}, false)[0].data.length, 1);
+  assert.equal(sectionsFor(manual.baking, 'baking', now, { '2026-12-20': false }, false)[0].data.length, 0);
+  assert.equal(sectionsFor(manual.baking, 'baking', now, { '2026-12-20': false }, true)[0].data.length, 1);
   const legacy = productionBoard([{ ...batch, due: "2026-12-20 12:05 AM" }], [{ ...order, bufferMinutes: 0 }]);
   assert.equal(legacy.baking[0].at, baking[0].at);
 });
@@ -152,4 +153,67 @@ test('display requests and rework keep their context without inventing orders', 
   assert.equal(rows[2].label, 'Back to Making');
   assert.equal(rows[2].details, 'Fix icing');
   assert.deepEqual(kitchenActivity({}), []);
+});
+
+test('active orders count once per order and become delayed only after delivery time', () => {
+  const scheduled = { ...order, status: 'ready', items: [{ qty: 4 }, { qty: 2 }] };
+  const asap = { ...order, status: 'pending', time: 'ASAP' };
+  const active = [scheduled, asap, { status: 'delivered' }, { status: 'cancelled' }].filter(isActiveOrder);
+  assert.equal(active.length, 2);
+  const due = pickupAt(scheduled);
+  assert.equal(orderTiming(scheduled, due).overdue, false);
+  const rows = deliveryList(active, due + 1);
+  assert.equal(rows[0].order, scheduled);
+  assert.deepEqual(rows.map(row => row.overdue), [true, false]);
+});
+
+test('order numbers use server values and never invent missing numbers', () => {
+  assert.equal(displayOrderNumber({ orderNumber: 1000 }), '1000');
+  assert.equal(displayOrderNumber({ orderNo: 'ORD-101' }), '101');
+  assert.equal(displayOrderNumber({}), '—');
+});
+
+test('Orders shows the backend number with a hash and accepts full or short searches', () => {
+  const row = { orderNo: 'ORD-1000', orderNumber: 1000 };
+  assert.equal(orderReference(row), '#1000');
+  assert.equal(orderReference({ orderNumber: 101 }), '#101');
+  assert.equal(orderReference({ orderNo: 'ORD-507f1f77bcf86cd799439011' }), '—');
+  for (const q of ['ORD-1000', 'ord-1000', '1000', '#1000']) assert.ok(matchesOrderReference(row, q));
+  assert.equal(matchesOrderReference(row, '#1001'), false);
+});
+
+test('opening stock transfers preserve age and are distinct from production', () => {
+  const createdAt = new Date(now - 3600000).toISOString();
+  const at = new Date(now).toISOString();
+  const source = { ...batch, orderId: null, pending: 0, createdAt, available: 1,
+    history: [{ action: 'available → transferred', destination: 'new', qty: 2, by: 'Chef', at }] };
+  const incoming = { ...source, _id: 'new-b', available: 2, location: 'new',
+    history: [{ action: 'Received', destination: 'new', qty: 2, by: 'Chef', at }] };
+  const { live, history } = productionBoard([source, incoming], []);
+  assert.deepEqual(live.map(r => r.qty), [1, 2]);
+  assert.ok(live.every(r => r.at === Date.parse(createdAt)));
+  assert.equal(history.length, 1);
+  assert.equal(history[0].transfer, 'Main → New');
+  assert.equal(history[0].moved, 2);
+  assert.equal(kitchenActivity(incoming)[0].label, 'Main → New');
+});
+
+test('shop filters keep legacy orders in Main and show the saved origin', () => {
+  const rows = [{}, { location: 'main' }, { location: 'new' }];
+  assert.deepEqual(rows.map(orderShopName), ['Main', 'Main', 'New']);
+  assert.deepEqual(rows.filter(row => inShop(row, 'main')), rows.slice(0, 2));
+  assert.deepEqual(rows.filter(row => inShop(row, 'new')), [rows[2]]);
+  assert.ok(rows.every(row => inShop(row, 'all')));
+});
+
+test('cancelled display requests appear in history without adding ready cakes', () => {
+  const display = { ...batch, pending: 0, orderId: null, history: [{
+    action: 'pending → cancelled', qty: 2, requestCancelled: true, by: 'Chef',
+    at: new Date(now).toISOString(), reason: 'Duplicate',
+  }] };
+  const board = productionBoard([display], []);
+  assert.equal(board.baking.length + board.live.length, 0);
+  assert.equal(board.history[0].requestCancelled, true);
+  assert.equal(board.history[0].reverted, 2);
+  assert.equal(kitchenActivity(display)[0].label, 'Request cancelled');
 });

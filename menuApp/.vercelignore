@@ -1,0 +1,10 @@
+.env*
+.expo
+node_modules
+dist
+.claude
+*.log
+*.jks
+*.keystore
+credentials.json
+releases

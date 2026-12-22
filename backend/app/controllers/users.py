@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import bcrypt
 from fastapi import Depends
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from ..common import fail, response
@@ -50,3 +51,16 @@ def create_user(body=Depends(read_body), database=Depends(db)):
     except DuplicateKeyError:
         fail(409, "Phone number already registered.")
     return response(user_profile(account), 201)
+
+
+def set_active_shop(body=Depends(read_body), database=Depends(db), user=Depends(staff_account)):
+    shop = body.get("activeShop")
+    if shop not in ("main", "new"):
+        fail(400, "Choose Main or New.")
+    account = database.staff_access.find_one_and_update(
+        {"_id": user["id"]}, {"$set": {"activeShop": shop}, "$inc": {"shopRevision": 1}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not account:
+        fail(401, "Sign in again.")
+    return response(user_profile(account))

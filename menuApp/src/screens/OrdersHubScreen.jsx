@@ -1,6 +1,7 @@
+import { inShop, isActiveOrder } from '../productionBoard';
 // src/screens/OrdersHubScreen.jsx
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -9,8 +10,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurTargetView } from 'expo-blur';
 import { COLORS, concentricRadius, TYPE } from '../theme/colors';
 import { useApp } from '../context/AppContext';
+import { useScreenBlurTarget } from '../context/BlurTargetContext';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { Header } from '../components/Header';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
@@ -18,8 +21,8 @@ import { OrdersScreen } from './OrdersScreen';
 import { HistoryScreen } from './HistoryScreen';
 
 const ORDER_SEGMENTS = [
-  { key: 'orders', label: 'Orders', icon: 'receipt-outline' },
-  { key: 'history', label: 'History', icon: 'archive-outline' },
+  { key: 'orders', label: 'Orders', icon: 'receipt-outline', activeIcon: 'receipt' },
+  { key: 'history', label: 'History', icon: 'archive-outline', activeIcon: 'archive' },
 ];
 
 const SEGMENT_PADDING = 4;
@@ -27,8 +30,10 @@ const INNER_SEGMENT_RADIUS = 16;
 const OUTER_SEGMENT_RADIUS = concentricRadius(INNER_SEGMENT_RADIUS, SEGMENT_PADDING);
 
 export const OrdersHubScreen = ({ route, navigation }) => {
-  const { stats } = useApp();
+  const { orders, orderShop } = useApp();
+  const activeOrderCount = orders.filter(order => isActiveOrder(order) && inShop(order, orderShop)).length;
   const { reducedMotion } = useAccessibilityPrefs();
+  const blurTargetRef = useScreenBlurTarget();
   const [section, setActiveSection] = useState('orders');
   const activeSection = route.params?.orderId ? 'orders' : section;
   useEffect(() => {
@@ -79,7 +84,7 @@ export const OrdersHubScreen = ({ route, navigation }) => {
   }));
 
   return (
-    <View style={styles.root}>
+    <BlurTargetView ref={blurTargetRef} style={styles.root}>
       {/* Ambient studio washes so Liquid Glass chrome refracts soft depth */}
       <View pointerEvents="none" style={styles.ambientTop} />
       <View pointerEvents="none" style={styles.ambientBottom} />
@@ -100,8 +105,7 @@ export const OrdersHubScreen = ({ route, navigation }) => {
 
             {ORDER_SEGMENTS.map((seg) => {
               const active = activeSection === seg.key;
-              const unfulfilledCakes = stats.unfulfilledCakesCount || 0;
-              const showPendingBadge = seg.key === 'orders' && unfulfilledCakes > 0;
+              const showPendingBadge = seg.key === 'orders' && activeOrderCount > 0;
               return (
                 <Pressable
                   key={seg.key}
@@ -124,16 +128,18 @@ export const OrdersHubScreen = ({ route, navigation }) => {
                   accessibilityState={{ selected: active }}
                 >
                   <Ionicons
-                    name={seg.icon}
+                    name={active ? seg.activeIcon : seg.icon}
                     size={15}
-                    color={active ? COLORS.primaryDark : COLORS.textSecondary}
+                    color={active ? COLORS.textWhite : COLORS.textSecondary}
                   />
                   <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
                     {seg.label}
                   </Text>
                   {showPendingBadge && (
-                    <View style={styles.pendingPill}>
-                      <Text style={styles.pendingPillText}>{unfulfilledCakes}</Text>
+                    <View style={[styles.pendingPill, active && styles.pendingPillActive]}>
+                      <Text style={[styles.pendingPillText, active && styles.pendingPillTextActive]}>
+                        {activeOrderCount}
+                      </Text>
                     </View>
                   )}
                 </Pressable>
@@ -150,7 +156,7 @@ export const OrdersHubScreen = ({ route, navigation }) => {
           <HistoryScreen embedded />
         )}
       </View>
-    </View>
+    </BlurTargetView>
   );
 };
 
@@ -197,9 +203,20 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     borderRadius: INNER_SEGMENT_RADIUS,
-    backgroundColor: 'rgba(255, 255, 255, 0.82)',
+    backgroundColor: COLORS.primary,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
+    borderColor: COLORS.primaryDark,
+    ...Platform.select({
+      ios: {
+        shadowColor: COLORS.primaryDark,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.22,
+        shadowRadius: 6,
+      },
+      default: {
+        boxShadow: '0 2px 6px rgba(40, 9, 93, 0.22)',
+      },
+    }),
   },
   segmentBtn: {
     flex: 1,
@@ -217,11 +234,11 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   segmentTextActive: {
-    color: COLORS.primaryDark,
+    color: COLORS.textWhite,
     fontWeight: '700',
   },
   pendingPill: {
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.primaryLight,
     borderRadius: 9,
     minWidth: 18,
     height: 18,
@@ -229,11 +246,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pendingPillActive: {
+    backgroundColor: COLORS.textWhite,
+  },
   pendingPillText: {
     ...TYPE.tabular,
     fontSize: 10,
     fontWeight: '800',
-    color: COLORS.textWhite,
+    color: COLORS.primaryDark,
+  },
+  pendingPillTextActive: {
+    color: COLORS.primaryDark,
   },
   contentWrap: {
     flex: 1,

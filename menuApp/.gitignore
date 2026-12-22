@@ -39,3 +39,9 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Local Vercel project link
+.vercel/
+
+# Local release archives
+/releases/

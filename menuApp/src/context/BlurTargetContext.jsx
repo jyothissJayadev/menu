@@ -23,16 +23,16 @@ export const useBlurTarget = () => useContext(BlurTargetContext);
  * Registers a screen's BlurTargetView ref with the floating tab bar whenever
  * this screen is focused.
  */
-export const useScreenBlurTarget = () => {
+export const useScreenBlurTarget = (enabled = true) => {
   const ref = useRef(null);
   const isFocused = useIsFocused();
   const { setActiveTargetRef } = useBlurTarget();
 
   useLayoutEffect(() => {
-    if (!isFocused) return;
+    if (!isFocused || !enabled) return;
     setActiveTargetRef(ref);
     return () => setActiveTargetRef(current => current === ref ? null : current);
-  }, [isFocused, setActiveTargetRef]);
+  }, [isFocused, enabled, setActiveTargetRef]);
 
   return ref;
 };

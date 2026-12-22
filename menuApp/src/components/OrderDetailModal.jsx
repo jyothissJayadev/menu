@@ -1,3 +1,4 @@
+import { Bill, OrderPaymentSheet } from './Billing';
 import { ActivityTable } from './ActivityTable';
 import { KitchenLink } from './KitchenLink';
 // src/components/OrderDetailModal.jsx
@@ -20,7 +21,7 @@ import { useApp } from '../context/AppContext';
 import { resolveMediaUrl } from '../services/api';
 import { LiquidFilterSheet } from './LiquidFilterSheet';
 import { PressableScale } from './PressableScale';
-import { deliveryLabel, orderActivity, receiptActivity, scheduledAt } from '../productionBoard';
+import { orderReference, deliveryLabel, orderActivity, receiptActivity, scheduledAt } from '../productionBoard';
 import { SlideToConfirm } from './SlideToConfirm';
 
 function formatPrepDuration(totalMinutes) {
@@ -72,6 +73,7 @@ export const OrderDetailModal = ({
   onEdit,
   receipt = false,
 }) => {
+  const [entry, setEntry] = useState(null);
   const { items, currentUser, updateOrderStatus, revertOrderStatus, cancelOrder } = useApp();
   const [cachedOrder, setCachedOrder] = useState(order);
 
@@ -91,17 +93,20 @@ export const OrderDetailModal = ({
 
   const activity = receipt ? receiptActivity(activeOrder) : orderActivity(activeOrder);
 
-  const handleCall = () => {
-    if (!activeOrder.phone) return;
-    Linking.openURL(`tel:${activeOrder.phone}`).catch(() => {
+  const handleCall = (targetPhone = activeOrder.phone) => {
+    if (!targetPhone) return;
+    Linking.openURL(`tel:${targetPhone}`).catch(() => {
       if (Platform.OS === 'web') {
-        window.alert(`Customer phone: ${activeOrder.phone}`);
+        window.alert(`Customer phone: ${targetPhone}`);
       } else {
-        Alert.alert('Phone Number', activeOrder.phone);
+        Alert.alert('Phone Number', targetPhone);
       }
     });
   };
 
+  const cancelPrompt = activeOrder.amountPaid
+    ? 'Cancel this order? Review the ₹' + activeOrder.amountPaid + ' refund in History.'
+    : 'Cancel this order?';
   const handleCancel = () => {
     const doCancel = async () => {
       if (await cancelOrder(activeOrder._id, 'Cancelled via staff app')) {
@@ -111,13 +116,13 @@ export const OrderDetailModal = ({
     };
 
     if (Platform.OS === 'web') {
-      if (window.confirm('Are you sure you want to cancel this order?')) {
+      if (window.confirm(cancelPrompt)) {
         doCancel();
       }
     } else {
       Alert.alert(
         'Cancel Order',
-        'Are you sure you want to cancel this order?',
+        cancelPrompt,
         [
           { text: 'Keep Order', style: 'cancel' },
           { text: 'Cancel Order', style: 'destructive', onPress: doCancel },
@@ -172,14 +177,14 @@ export const OrderDetailModal = ({
     year: 'numeric',
   });
 
-  const orderLabel = `Order #${activeOrder.orderNumber || activeOrder.orderNo?.replace('ORD-', '') || '101'}`;
+  const orderLabel = orderReference(activeOrder);
   const hasPrimaryFooter = ['pending', 'cooking', 'ready', 'delivered'].includes(activeOrder.status);
 
   return (
     <LiquidFilterSheet
       visible={visible && Boolean(order)}
       onClose={onClose}
-      title={orderLabel}
+      title={orderLabel + (activeOrder.location === 'new' ? ' · New' : ' · Main')}
       subtitle={scheduledAt(activeOrder) === null ? `${formattedTime} · ${formattedDate}` : deliveryLabel(activeOrder)}
       maxHeightRatio={0.86}
       headerRight={
@@ -213,7 +218,7 @@ export const OrderDetailModal = ({
                 label="Slide to Deliver"
                 color={COLORS.accent}
                 icon="bag-check"
-                onConfirm={() => changeStatus('delivered')}
+                onConfirm={() => activeOrder.balanceDue ? setEntry('deliver') : changeStatus('delivered')}
                 accessibilityLabel="Slide right to mark order delivered"
               />
             )}
@@ -231,43 +236,53 @@ export const OrderDetailModal = ({
       <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
         {/* Customer Details Card */}
         <View style={styles.customerCard}>
-          <View style={styles.customerIconContainer}>
-            <Ionicons name="person" size={20} color={COLORS.primaryDark} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.customerName}>{activeOrder.customerName || activeOrder.name || 'Customer'}</Text>
-            <Text style={styles.customerPhone}>{activeOrder.phone}</Text>
-            <View style={styles.tableTag}>
-              <Ionicons name="calendar-outline" size={12} color={COLORS.primaryDark} />
-              <Text style={styles.tableText}>
-                {scheduledAt(activeOrder) !== null ? deliveryLabel(activeOrder) : activeOrder.pickupType === 'direct' ? 'Takeaway' : 'ASAP'}
-              </Text>
+          <View style={styles.customerTopRow}>
+            <View style={styles.customerIconContainer}>
+              <Ionicons name="person" size={20} color={COLORS.primaryDark} />
             </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.customerName}>{activeOrder.customerName || activeOrder.name || 'Customer'}</Text>
+              <Text style={styles.customerPhone}>{activeOrder.phone}</Text>
+              {activeOrder.additionalPhone ? (
+                <PressableScale
+                  style={styles.altPhoneRow}
+                  haptic="light"
+                  onPress={() => handleCall(activeOrder.additionalPhone)}
+                  accessibilityLabel={`Call additional number ${activeOrder.additionalPhone}`}
+                >
+                  <Ionicons name="call-outline" size={12} color={COLORS.primaryDark} />
+                  <Text style={styles.altPhoneText}>{activeOrder.additionalPhone}</Text>
+                </PressableScale>
+              ) : null}
+              <View style={styles.tableTag}>
+                <Ionicons name="calendar-outline" size={12} color={COLORS.primaryDark} />
+                <Text style={styles.tableText}>
+                  {scheduledAt(activeOrder) !== null ? deliveryLabel(activeOrder) : activeOrder.pickupType === 'direct' ? 'Takeaway' : 'ASAP'}
+                </Text>
+              </View>
+            </View>
+            <PressableScale
+              style={styles.callButton}
+              haptic="light"
+              onPress={() => handleCall(activeOrder.phone)}
+              accessibilityLabel="Call customer"
+            >
+              <Ionicons name="call" size={15} color={COLORS.textWhite} />
+              <Text style={styles.callButtonText}>Call</Text>
+            </PressableScale>
           </View>
-          <PressableScale
-            style={styles.callButton}
-            haptic="light"
-            onPress={handleCall}
-            accessibilityLabel="Call customer"
-          >
-            <Ionicons name="call" size={15} color={COLORS.textWhite} />
-            <Text style={styles.callButtonText}>Call</Text>
-          </PressableScale>
+
+          {activeOrder.notes ? (
+            <View style={styles.customerNotesRow}>
+              <Text style={styles.notesTitle}>Writing</Text>
+              <Text style={styles.notesText}>{activeOrder.notes}</Text>
+            </View>
+          ) : null}
         </View>
 
         {!!activeOrder.pendingQty && activeOrder.status === 'cooking' && (
           <Text style={styles.sectionTitle}>Start {activeOrder.pendingQty} remaining in Kitchen</Text>
         )}
-
-        {activeOrder.notes ? (
-          <View style={styles.notesContainer}>
-            <View style={styles.notesHeader}>
-              <Ionicons name="sparkles" size={15} color={COLORS.primary} />
-              <Text style={styles.notesTitle}>Cake inscription &amp; notes</Text>
-            </View>
-            <Text style={styles.notesText}>{activeOrder.notes}</Text>
-          </View>
-        ) : null}
 
         <Text style={styles.sectionTitle}>Ordered items ({activeOrder.items.length})</Text>
         <View style={styles.itemsList}>
@@ -309,10 +324,10 @@ export const OrderDetailModal = ({
           })}
         </View>
 
-        <View style={styles.billBox}>
-          <Text style={styles.totalLabel}>Total</Text>
-          <Text style={styles.totalValue}>₹{activeOrder.total}</Text>
-        </View>
+        <Bill subtotal={activeOrder.subtotal ?? activeOrder.total} discount={activeOrder.discount}
+          order={activeOrder} open={setEntry} manager={['admin', 'manager'].includes(currentUser?.role)} />
+        {visible && entry && <OrderPaymentSheet kind={entry} order={activeOrder}
+          close={() => setEntry(null)} onDelivered={onClose} />}
 
         {activeOrder.durationMinutes ? (
           <View style={styles.durationCard}>
@@ -385,15 +400,17 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   customerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: COLORS.surface,
     borderRadius: 18,
     padding: 14,
-    gap: 12,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     marginBottom: 12,
+  },
+  customerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   customerIconContainer: {
     width: 44,
@@ -411,6 +428,19 @@ const styles = StyleSheet.create({
     ...TYPE.footnote,
     color: COLORS.textSecondary,
     marginTop: 2,
+    ...TYPE.tabular,
+  },
+  altPhoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 3,
+    alignSelf: 'flex-start',
+  },
+  altPhoneText: {
+    ...TYPE.footnote,
+    color: COLORS.primaryDark,
+    fontWeight: '600',
     ...TYPE.tabular,
   },
   tableTag: {
@@ -438,27 +468,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.textWhite,
   },
-  notesContainer: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    marginBottom: 12,
-  },
-  notesHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 4,
+  customerNotesRow: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.borderLight,
+    gap: 2,
   },
   notesTitle: {
     ...TYPE.caption,
-    color: COLORS.primaryDark,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
   },
   notesText: {
     ...TYPE.subhead,
-    color: COLORS.textPrimary,
+    fontWeight: '600',
+    color: COLORS.primaryDark,
   },
   sectionTitle: {
     ...TYPE.footnote,

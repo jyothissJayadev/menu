@@ -1,0 +1,82 @@
+name: Lavino staff app
+
+on:
+  pull_request:
+    paths: ['menuApp/**', '.github/workflows/menuapp.yml']
+  push:
+    branches: [main]
+    paths: ['menuApp/**', '.github/workflows/menuapp.yml']
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        description: Release target
+        options: [checks, apk]
+        default: checks
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: menuApp
+
+env:
+  EXPO_PUBLIC_PRODUCTION_API_URL: https://backendlav.atomics.design/api
+  EXPO_PUBLIC_MEDIA_BASE_URL: https://pub-5545170f4f694eeeb9e55c6e2d96daf6.r2.dev
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: menuApp/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:web
+      - run: npx expo export --platform android --output-dir "$RUNNER_TEMP/android-export"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staff-web
+          path: menuApp/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  apk:
+    needs: check
+    if: github.ref == 'refs/heads/main' && inputs.target == 'apk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    concurrency: lavino-staff-apk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: menuApp/package-lock.json
+      - run: npm ci
+      - name: Build signed Android APK
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          : "${EXPO_TOKEN:?Missing EXPO_TOKEN}"
+          npm run --silent build:apk -- --non-interactive --wait --json > "$RUNNER_TEMP/build.json"
+          url=$(jq -er '.[0] | select(.status == "FINISHED") | .artifacts.buildUrl' "$RUNNER_TEMP/build.json")
+          curl -fsSL --retry 3 "$url" -o lavino-staff.apk
+          unzip -tq lavino-staff.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lavino-staff-apk
+          path: menuApp/lavino-staff.apk
+          if-no-files-found: error

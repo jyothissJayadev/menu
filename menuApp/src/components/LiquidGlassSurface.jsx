@@ -85,7 +85,7 @@ export const LiquidGlassSurface = ({
     ? 'systemUltraThinMaterialDark'
     : Platform.OS === 'ios'
     ? 'systemUltraThinMaterialLight'
-    : 'default';
+    : 'light';
 
   return (
     <View

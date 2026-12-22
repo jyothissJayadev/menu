@@ -43,7 +43,7 @@ class KitchenTests(unittest.TestCase):
         })
 
     def status(self, order, status):
-        return self.client.patch("/api/orders/" + order["_id"] + "/status", json={"status": status})
+        return self.client.patch("/api/orders/" + order["_id"] + "/status", json={"status": status, "credit": True})
 
     def advance(self, b, stage, qty):
         return self.client.patch("/api/kitchen/" + b["_id"], json={
@@ -57,6 +57,155 @@ class KitchenTests(unittest.TestCase):
         cooking = self.advance(batch, "pending", qty).json()
         self.assertEqual(self.advance(batch, "pending", 1).status_code, 409)
         self.assertEqual(self.advance(cooking, "cooking", qty).json()["available"], qty)
+
+    def test_cancel_display_request(self):
+        def cancel(b, stage, qty, reason="Duplicate"):
+            return self.client.patch("/api/kitchen/" + b["_id"] + "/corrections", json={
+                "revision": b["revision"], "stage": stage, "qty": qty, "action": "cancel", "reason": reason,
+            })
+
+        data = dict(self.line, qty=4, purpose="display", requestId=uuid4().hex)
+        b = self.client.post("/api/kitchen", json=data).json()
+        b = self.advance(b, "pending", 2).json()
+        b = self.advance(b, "cooking", 1).json()
+        self.assertEqual(cancel(b, "pending", 1, " ").status_code, 400)
+        self.assertEqual(cancel(b, "available", 1).status_code, 400)
+        self.assertEqual(cancel(b, "pending", 3).status_code, 409)
+        partial = cancel(b, "pending", 1).json()
+        self.assertEqual(partial["pending"], 1)
+        self.assertEqual(cancel(b, "pending", 1).status_code, 409)
+        remaining = cancel(partial, "pending", 1).json()
+        final = cancel(remaining, "cooking", 1).json()
+        self.assertEqual((final["pending"], final["cooking"], final["cancelled"], final["available"]), (0, 0, 3, 1))
+        self.assertTrue(final["history"][-1]["requestCancelled"])
+        self.assertEqual(final["history"][-1]["reason"], "Duplicate")
+        self.create(useStock=False)
+        linked = next(row for row in self.board()["batches"] if row["orderId"])
+        self.assertEqual(cancel(linked, "pending", 1).status_code, 409)
+
+    def test_transfer_concurrent_opening_stock(self):
+        self.stock(2)
+        self.stock(1)
+        self.db.kitchen.update_many({}, {"$set": {"history": []}})
+        rows = self.board()["batches"]
+        lines = [dict(batchId=b["_id"], revision=b["revision"], qty=b["available"]) for b in rows]
+
+        def send(_):
+            return self.client.post("/api/kitchen/transfer", json={"from": "main", "items": lines}).status_code
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(send, range(2))), [200, 409])
+        after = self.board()["batches"]
+        self.assertEqual(sum(b["available"] for b in after), 3)
+        self.assertEqual(sorted(b["createdAt"] for b in after if b["location"] == "new"),
+                         sorted(b["createdAt"] for b in rows))
+
+    def test_account_shop_defaults_and_order_keeps_origin(self):
+        self.user["activeShop"] = "new"
+        order = self.create().json()
+        self.assertEqual(order["location"], "new")
+        self.user["activeShop"] = "main"
+        edited = self.client.put("/api/orders/" + order["_id"], json={"notes": "Edit", "location": "main"}).json()
+        self.assertEqual(edited["location"], "new")
+
+    def test_new_shop_does_not_reserve_main_for_scheduled_orders(self):
+        self.stock(1)
+        order = self.create(location="new").json()
+        self.assertEqual(order["status"], "pending")
+        rows = self.board()["batches"]
+        self.assertEqual(sum(b["available"] for b in rows if b["location"] == "main"), 1)
+        self.assertEqual(sum(b["pending"] for b in rows if b["location"] == "new"), 1)
+
+    def test_chillers(self):
+        self.stock(3)
+        self.db.kitchen.update_many({}, {"$unset": {"location": ""}})
+        b = self.board()["batches"][0]
+
+        def send(batch, qty, source="main", extra=None):
+            line = dict(batchId=batch["_id"], revision=batch["revision"], qty=qty)
+            return self.client.post("/api/kitchen/transfer", json={"from": source, "items": [line]+(extra or [])})
+        self.assertEqual(send(b, 4).status_code, 409)
+        self.assertEqual(send(b, 2, extra=[{}]).status_code, 400)
+        self.assertEqual(send(b, 2).status_code, 200)
+        self.assertEqual(send(b, 2).status_code, 409)
+        new = next(x for x in self.board()["batches"] if x.get("location") == "new")
+        self.assertEqual(new["createdAt"], b["history"][-1]["at"])
+        self.assertEqual(new["available"], 2)
+        self.assertEqual(self.create(2, "direct").status_code, 409)
+        self.assertEqual(self.create(1, "direct", location="new").status_code, 201)
+        new = next(x for x in self.board()["batches"] if x.get("location") == "new")
+        self.assertEqual(new["available"], 1)
+        self.assertEqual(send(new, 1, "new").status_code, 200)
+        self.assertEqual(self.create(1, "direct", location="new").status_code, 409)
+        self.assertEqual(self.create(2, "direct").status_code, 201)
+
+    def test_discount_edit_and_refund(self):
+        advance = dict(id="a", type="payment", method="cash", amount=150)
+        self.assertEqual(self.create(payment=dict(advance, amount=201)).status_code, 409)
+        self.assertEqual(self.create(discount=dict(type="percentage", value=101)).status_code, 400)
+        self.assertEqual(self.create(discount=dict(type="amount", value=201)).status_code, 400)
+        self.assertEqual(self.create(payment=dict(advance, amount=1.001)).status_code, 400)
+        order = self.create(payment=advance, discount=dict(type="amount", value=20)).json()
+        url = "/api/orders/" + order["_id"]
+        self.assertEqual(order["balanceDue"], 30)
+        edited = self.client.put(url, json={"discount": {"type": "percentage", "value": 50}}).json()
+        self.assertEqual(edited["refundDue"], 50)
+        refund = dict(advance, id="b", amount=50, type="refund", revision=edited["revision"])
+        self.assertEqual(self.client.post(url + "/payments", json=refund).status_code, 403)
+        self.user["role"] = "manager"
+        paid = self.client.post(url + "/payments", json=refund).json()
+        self.assertEqual(paid["paymentStatus"], "paid")
+        cancelled = self.status(paid, "cancelled").json()
+        self.assertEqual(cancelled["refundDue"], 100)
+        self.assertEqual(cancelled["balanceDue"], 0)
+        self.assertEqual(self.client.post(url + "/payments", json=dict(refund, id="c")).status_code, 409)
+        refunded = self.client.post(url + "/payments", json=dict(
+            refund, id="c", amount=100, revision=cancelled["revision"])).json()
+        self.assertEqual((refunded["amountPaid"], refunded["refundDue"]), (0, 0))
+
+    def test_server_numbers_staff_and_online_orders(self):
+        first = self.create(orderNumber=7, orderNo="ORD-7").json()
+        self.assertEqual((first["orderNumber"], first["orderNo"]), (1000, "ORD-1000"))
+        payload = {"name": "Customer", "phone": "9876543210", "date": "Tomorrow", "time": "16:00",
+                   "items": [self.line], "requestId": "retry", "orderNumber": 42}
+        for _ in range(2):
+            result = self.client.post("/api/orders", json=payload)
+            self.assertEqual(result.status_code, 201, result.text)
+            online = result.json()
+            self.assertEqual((online["orderNumber"], online["orderNo"]), (1001, "ORD-1001"))
+        self.assertEqual(self.create().json()["orderNumber"], 1002)
+
+    def test_order_number_upgrade_and_concurrent_allocations(self):
+        from app.models.orders import next_number
+        self.db.orders.insert_one({"orderNumber": 103})
+        self.db.counters.insert_one({"key": "lavino_orders", "seq": 103})
+        self.assertEqual(next_number(self.db), 1000)
+        self.db.orders.insert_one({"orderNumber": 1250})
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            numbers = list(pool.map(lambda _: next_number(self.db), range(12)))
+        self.assertEqual(sorted(numbers), list(range(1251, 1263)))
+
+    def test_payment_and_delivery(self):
+        self.stock(1)
+        advance = dict(id="a", type="payment", method="upi", amount=80)
+        order = self.create(discount=dict(type="percentage", value=10), payment=advance).json()
+        self.assertEqual((order["total"], order["balanceDue"]), (180, 100))
+        url = "/api/orders/" + order["_id"]
+        self.assertEqual(self.client.patch(url + "/status", json={"status": "delivered"}).status_code, 409)
+        data = dict(advance, id="b", amount=100, revision=order["revision"], deliver=True)
+        for _ in range(2):
+            saved = self.client.post(url + "/payments", json=data).json()
+            self.assertEqual((saved["status"], saved["amountPaid"]), ("delivered", 180))
+        self.assertNotIn("payments", self.client.get(url).json())
+
+    def test_scheduled_weight_reaches_kitchen_without_changing_menu(self):
+        self.line["variant"] = "2.5 kg"
+        order = self.create(2).json()
+        self.assertEqual(order["total"], 1000)
+        self.assertEqual(order["items"][0]["price"], 500)
+        batch = self.board()["batches"][0]
+        self.assertEqual((batch["variant"], batch["pending"]), ("2.5 kg", 2))
+        self.assertEqual(self.db.items.find_one()["variants"], [{"weight": "1 kg", "price": 200}])
 
     def test_partial_customer_and_delivery(self):
         self.stock(1)

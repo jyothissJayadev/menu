@@ -304,7 +304,7 @@ function refreshAccessToken() {
       if (!token) throw new Error('The server did not return a staff session.');
       if (refreshToken !== current) return null;
       staffToken = token;
-      if (data.user) staffUser = data.user;
+      if (data.user) rememberProfile(data.user);
       return token;
     } catch (err) {
       if (err.status !== 401) throw err;
@@ -587,8 +587,8 @@ export async function getStaffDirectory() {
   const users = await apiRequest('/users');
   const profile = users.find(user => user.id === staffUser?.id);
   if (!profile || session !== refreshToken) throw new Error('Could not load your staff profile.');
-  staffUser = profile;
-  return { profile, employees: users.filter(user => user.id !== profile.id) };
+  rememberProfile(profile);
+  return { profile: staffUser, employees: users.filter(user => user.id !== profile.id) };
 }
 
 export function createStaffUser(user) {
@@ -597,9 +597,33 @@ export function createStaffUser(user) {
 
 export const getBoard = (revision) => apiRequest(`/kitchen?since=${revision}`);
 export function saveBatch(data, id) {
-  const suffix = ['remove', 'revert'].includes(data.action) ? '/corrections' : '';
+  const suffix = ['remove', 'revert', 'cancel'].includes(data.action) ? '/corrections' : '';
   return apiRequest(id ? `/kitchen/${id}${suffix}` : '/kitchen', {
     method: id ? 'PATCH' : 'POST',
     body: JSON.stringify(data),
   });
+}
+
+export function transferStock(from, items) {
+  return apiRequest('/kitchen/transfer', {
+    method: 'POST', body: JSON.stringify({ from, items }),
+  });
+}
+
+function rememberProfile(profile) {
+  if (profile.id !== staffUser?.id || (profile.shopRevision || 0) >= (staffUser?.shopRevision || 0)) {
+    staffUser = profile;
+  }
+  return staffUser;
+}
+
+export async function selectActiveShop(activeShop) {
+  const session = refreshToken;
+  const profile = await apiRequest('/users/me', {
+    method: 'PATCH', body: JSON.stringify({ activeShop }),
+  });
+  if (session !== refreshToken || profile?.id !== staffUser?.id || profile?.activeShop !== activeShop) {
+    throw new Error('Could not save the active shop. Refresh your account.');
+  }
+  return rememberProfile(profile);
 }

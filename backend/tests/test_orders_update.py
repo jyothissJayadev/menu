@@ -4,7 +4,7 @@ import unittest
 from bson import ObjectId
 from fastapi import HTTPException
 
-from app.controllers.orders import update_order
+from app.controllers.orders import formatted_phone, update_order
 
 
 class FakeCollection:
@@ -157,3 +157,29 @@ class UpdateOrderTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             update_order(str(ObjectId()), body={"name": "Test"}, database=self.db)
         self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_updates_and_clears_additional_phone_and_preserves_international_codes(self):
+        self.assertEqual(formatted_phone("+65 91234567"), "+65 91234567")
+        self.assertEqual(formatted_phone("+971 501234567"), "+971 501234567")
+        self.assertEqual(formatted_phone("+91 98765 43210"), "+91 9876543210")
+        self.assertEqual(formatted_phone("9876543210"), "+91 9876543210")
+        self.assertEqual(formatted_phone(""), "")
+
+        resp = update_order(
+            str(self.order_id),
+            body={
+                "phone": "+971 501234567",
+                "additionalPhone": "+65 91234567",
+            },
+            database=self.db,
+        )
+        payload = json.loads(resp.body)
+        self.assertEqual(payload["phone"], "+971 501234567")
+        self.assertEqual(payload["additionalPhone"], "+65 91234567")
+
+        cleared = update_order(
+            str(self.order_id),
+            body={"additionalPhone": ""},
+            database=self.db,
+        )
+        self.assertEqual(json.loads(cleared.body)["additionalPhone"], "")

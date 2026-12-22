@@ -3,7 +3,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS, TYPE } from '../theme/colors';
 
-export const StatusBadge = ({ status = 'pending', size = 'normal' }) => {
+export const StatusBadge = ({ status = 'pending', size = 'normal', style }) => {
   const config = COLORS.status[status === 'ready' ? 'completed' : status] || COLORS.status.pending;
   const isSmall = size === 'small';
 
@@ -17,6 +17,7 @@ export const StatusBadge = ({ status = 'pending', size = 'normal' }) => {
           paddingVertical: isSmall ? 4 : 5,
           paddingHorizontal: isSmall ? 9 : 11,
         },
+        style,
       ]}
     >
       <View style={[styles.dot, { backgroundColor: config.text }]} />

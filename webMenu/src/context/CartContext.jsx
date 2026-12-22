@@ -80,7 +80,8 @@ export const CartProvider = ({ children }) => {
             menuData.allItems.map((i) => {
               const previews = Array.isArray(i.previewImageUrls) ? i.previewImageUrls : [];
               const gallery = [...new Set([i.image, ...previews].map(menuImage).filter(Boolean))];
-              const variants = Array.isArray(i.variants) ? i.variants : [];
+              const customWeights = i.customWeights || [];
+              const variants = (i.variants || []).filter(v => !customWeights.some(c => c.weight === v.weight));
               const hasOffer = variants.length === 0 && Boolean(i.offer) && Boolean(i.offerPrice);
               return {
                 id: i._id,
@@ -95,6 +96,7 @@ export const CartProvider = ({ children }) => {
                 bakingStock: i.bakingStock,
                 isBestseller: hasOffer,
                 variants,
+                customWeights,
               };
             })
           );

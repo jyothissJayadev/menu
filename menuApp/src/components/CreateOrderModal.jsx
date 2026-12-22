@@ -1,4 +1,5 @@
-import { pickupDay } from '../productionBoard';
+import { Bill, quote } from './Billing';
+import { orderReference, pickupDay } from '../productionBoard';
 // src/components/CreateOrderModal.jsx
 import React, { useState, useMemo } from 'react';
 import {
@@ -11,28 +12,26 @@ import {
   ScrollView,
   Image,
   KeyboardAvoidingView,
+  Alert,
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, FONTS, SHADOWS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
 import { resolveMediaUrl } from '../services/api';
 import { OrderItemDetailModal } from './OrderItemDetailModal';
 import { BookingDateTimeModal } from './BookingDateTimeModal';
-
-const extract10Digits = (val) => {
-  if (!val) return '';
-  let digits = String(val).replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) {
-    digits = digits.slice(2);
-  } else if (digits.length === 11 && digits.startsWith('0')) {
-    digits = digits.slice(1);
-  }
-  return digits.slice(0, 10);
-};
-
-const isValidIndianMobile = (p) => /^[6-9]\d{9}$/.test(p);
+import { CountryCodePicker } from './CountryCodePicker';
+import {
+  DEFAULT_COUNTRY,
+  formatInternationalPhone,
+  getPhoneValidationError,
+  isValidPhoneForCountry,
+  parsePhoneNumber,
+  sanitizePhoneDigits,
+} from '../utils/phone';
 
 const formatDisplayDate = (dateStr) => {
   if (!dateStr) return '';
@@ -54,9 +53,9 @@ const MenuItemCard = ({
   onAdd,
   onUpdateQuantity,
   takeaway,
-  onOpenDetail,
+  stock, onOpenDetail,
 }) => {
-  const { stock } = useApp();
+
   const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
 
@@ -150,6 +149,14 @@ const MenuItemCard = ({
                   </TouchableOpacity>
                 );
               })}
+              {item.customWeights?.length > 0 && (
+                <TouchableOpacity style={styles.variantChip} onPress={event => {
+                  event.stopPropagation();
+                  onOpenDetail({ ...item, startCustom: true });
+                }}>
+                  <Text style={styles.variantChipText}>Custom weight</Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
         </View>
@@ -218,8 +225,8 @@ function CustomCakeForm({ onAdd }) {
     if (!/^\d*(?:\.\d{1,2})?$/.test(price) || !(Number(price) > 0 && Number(price) < 1e9)) {
       return setError('Enter a positive price with up to two decimal places.');
     }
-    if (!/^\d*(?:\.\d{1,3})?$/.test(kg) || !(Number(kg) > 0 && Number(kg) < 1e9)) {
-      return setError('Enter a positive weight in kg with up to three decimal places.');
+    if (!/^\d*(?:\.\d{1,3})?$/.test(kg) || !(Number(kg) > 0 && Number(kg) <= 5)) {
+      return setError('Enter a positive weight up to 5 kg with up to three decimal places.');
     }
     onAdd({ name: name.trim(), price: Number(price), kg: Number(kg) });
   };
@@ -250,9 +257,12 @@ function CustomCakeForm({ onAdd }) {
 }
 
 const OrderForm = ({ visible, onClose, editingOrder = null }) => {
-  const { items, stock, batches, categories, createNewOrder, updateOrderDetails } = useApp();
+  const { items, shop, stock: lookupStock, batches, categories, createNewOrder, updateOrderDetails } = useApp();
+  const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   const isEditing = Boolean(editingOrder);
+  const [location] = useState(() => isEditing ? editingOrder.location || 'main' : shop);
+  const stock = useMemo(() => (id, variant) => lookupStock(id, variant, location), [lookupStock, location]);
 
   const orderDate = editingOrder?.date?.trim() || '';
   const orderTime = editingOrder?.time?.trim() || '';
@@ -282,8 +292,17 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
         };
       });
   });
+  const initialPrimaryPhone = parsePhoneNumber(editingOrder?.phone || '');
+  const initialAdditionalPhone = parsePhoneNumber(editingOrder?.additionalPhone || '');
   const [name, setName] = useState(editingOrder?.customerName || editingOrder?.name || '');
-  const [phone, setPhone] = useState(extract10Digits(editingOrder?.phone || ''));
+  const [primaryCountry, setPrimaryCountry] = useState(initialPrimaryPhone.country);
+  const [phone, setPhone] = useState(initialPrimaryPhone.digits);
+  const [showAdditionalPhone, setShowAdditionalPhone] = useState(
+    Boolean(editingOrder?.additionalPhone && String(editingOrder.additionalPhone).trim())
+  );
+  const [additionalCountry, setAdditionalCountry] = useState(initialAdditionalPhone.country);
+  const [additionalPhone, setAdditionalPhone] = useState(initialAdditionalPhone.digits);
+  const [countryPickerTarget, setCountryPickerTarget] = useState(null); // null | 'primary' | 'additional'
   const [choices, setChoices] = useState({});
   const [warning, setWarning] = useState('');
   React.useEffect(() => {
@@ -334,11 +353,18 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   };
 
   const categorySections = useMemo(() => {
-    const menu = takeaway ? items.flatMap(item => {
+    const menu = items.flatMap(item => {
+      const custom = item.customWeights || [];
+      if (!takeaway) {
+        if (!custom.length) return [item];
+        const variants = item.variants.filter(v => !custom.some(c => c.weight === v.weight));
+        return [{ ...item, variants }];
+      }
       if (!item.variants?.length) return stock(item._id, '') ? [item] : [];
-      const variants = item.variants.filter(v => stock(item._id, v.weight) > 0);
-      return variants.length ? [{ ...item, variants }] : [];
-    }) : items;
+      const variants = [...item.variants.filter(v => !custom.some(c => c.weight === v.weight)), ...custom]
+        .filter(v => stock(item._id, v.weight) > 0);
+      return variants.length ? [{ ...item, variants, customWeights: [] }] : [];
+    });
     const activeCats =
       selectedCat === 'all'
         ? sortedCategories
@@ -366,6 +392,12 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
     () => cart.reduce((sum, item) => sum + Math.round(item.price * 100) * item.quantity, 0) / 100,
     [cart]
   );
+  const [discount, setDiscount] = useState(editingOrder?.discount || null);
+  const [payment, setPayment] = useState(null);
+  const bill = quote(cartTotal, discount, payment?.amount ?? editingOrder?.amountPaid);
+  const amountLabel = payment || editingOrder?.amountPaid
+    ? bill.due < 0 ? 'Refund ₹' + -bill.due : bill.due ? '₹' + bill.due + ' due' : 'Paid'
+    : '₹' + bill.total;
   const cartCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
     [cart]
@@ -497,8 +529,12 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       setValidationError('Please enter customer name.');
       return;
     }
-    if (!phone.trim() || !isValidIndianMobile(phone)) {
-      setValidationError('Please enter a valid 10-digit Indian mobile number.');
+    if (!phone.trim() || !isValidPhoneForCountry(phone, primaryCountry)) {
+      setValidationError(getPhoneValidationError(primaryCountry, 'phone number'));
+      return;
+    }
+    if (showAdditionalPhone && additionalPhone.trim() && !isValidPhoneForCountry(additionalPhone, additionalCountry)) {
+      setValidationError(getPhoneValidationError(additionalCountry, 'additional phone number'));
       return;
     }
     if (!pickupMode) {
@@ -511,6 +547,19 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
     }
 
     if (pickupMode === 'now' && !canTakeAway()) return;
+    if (bill.total < 0 || (payment && bill.due < 0)) {
+      setValidationError('Adjust the discount or payment to fit the order total.');
+      return;
+    }
+    if (directSale && bill.due > 0 && (!isEditing || editingOrder.payments)) {
+      const message = '₹' + bill.due + ' will remain due. Deliver without collecting the full payment?';
+      const confirmed = Platform.OS === 'web' ? window.confirm(message)
+        : await new Promise(resolve => Alert.alert('Payment pending', message, [
+          { text: 'Back to bill', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Deliver on credit', onPress: () => resolve(true) },
+        ]));
+      if (!confirmed) return;
+    }
     setIsSubmitting(true);
     setValidationError(null);
     setErrorMessage(null);
@@ -526,8 +575,12 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
       const payload = {
         name: name.trim(),
-        phone: `+91 ${phone.trim()}`,
-        requestId,
+        phone: formatInternationalPhone(primaryCountry, phone),
+        additionalPhone:
+          showAdditionalPhone && additionalPhone.trim()
+            ? formatInternationalPhone(additionalCountry, additionalPhone)
+            : '',
+        requestId, discount, payment, location,
         pickupType: pickupMode === 'schedule' ? 'scheduled' : directSale ? 'direct' : 'pickup',
         ...(isEditing && { useStock: cart.some(checked) }),
         date: resolvedDate,
@@ -576,7 +629,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       : step === 'cart'
       ? 'Your Cake Cart'
       : isEditing
-      ? `Edit Order #${editingOrder?.orderNumber || editingOrder?.orderNo?.replace('ORD-', '') || ''}`
+      ? `Edit ${orderReference(editingOrder)}`
       : 'Checkout';
 
   const headerSubtitle =
@@ -598,7 +651,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
         behavior="padding"
         enabled={Platform.OS !== 'web'}
       >
-        <View style={styles.sheetContainer}>
+        <View style={[styles.sheetContainer, { marginTop: Math.max(insets.top + 12, 32) }]}>
           {!!warning && <Text accessibilityRole="alert" style={{ backgroundColor: '#b42318', color: 'white', padding: 14, borderRadius: 12 }}>{warning}</Text>}
           {/* Header matching webMenu AppHeader */}
           <View style={styles.header}>
@@ -634,7 +687,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
               )}
               {step === 'checkout' && (
                 <View style={styles.headerPricePill}>
-                  <Text style={styles.headerPriceText}>₹{cartTotal}</Text>
+                  <Text style={styles.headerPriceText}>₹{bill.total}</Text>
                 </View>
               )}
               <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityLabel="Close">
@@ -643,6 +696,9 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
             </View>
           </View>
 
+          <Text style={{ textAlign: 'center', color: COLORS.primaryDark, paddingVertical: 5 }}>
+            Shop · {location === 'new' ? 'New' : 'Main'}
+          </Text>
           {/* Edit Mode Quick Step Switcher */}
           {isEditing && (
             <View style={styles.editStepBar}>
@@ -779,7 +835,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
                         <View style={styles.sectionItemsCol}>
                           {sec.items.map((item) => (
-                            <MenuItemCard takeaway={takeaway}
+                            <MenuItemCard stock={stock} takeaway={takeaway}
                               key={item._id}
                               item={item}
                               categoryName={sec.category.name}
@@ -983,7 +1039,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                     <View style={{ flex: 1 }}>
                       <Text style={styles.continueSubLabel}>NEXT: CUSTOMER & PICKUP DETAILS</Text>
                       <Text style={styles.continueTitle}>
-                        {isEditing ? 'Review Details' : 'Place Order'} • ₹{cartTotal}{' '}
+                        {isEditing ? 'Review Details' : 'Checkout'} • ₹{cartTotal}{' '}
                         <Text style={styles.continueCountMuted}>
                           ({cartCount} {cartCount === 1 ? 'cake' : 'cakes'})
                         </Text>
@@ -1001,39 +1057,16 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
           {/* STEP 3: CHECKOUT / ORDER DETAILS */}
           {step === 'checkout' && (
-            <ScrollView
-              style={styles.scrollBody}
-              contentContainerStyle={styles.checkoutScrollContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {/* Compact 1-Line Order Summary */}
-              {cart.length > 0 ? (
-                <View style={styles.summaryStripCard}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.summaryStripText} numberOfLines={1}>
-                      <Text style={{ fontWeight: '800', color: COLORS.textPrimary }}>
-                        {cartCount} {cartCount === 1 ? 'item' : 'items'}:{' '}
-                      </Text>
-                      {cart.map((c) => `${c.quantity}x ${c.name}`).join(', ')}
-                    </Text>
-                  </View>
-                  <View style={styles.summaryStripRight}>
-                    <Text style={styles.summaryStripTotal}>₹{cartTotal}</Text>
-                    <TouchableOpacity onPress={() => setStep('cart')}>
-                      <Text style={styles.editItemsLink}>Edit</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.summaryStripCard}>
-                  <Text style={styles.summaryStripText}>Your cart is empty</Text>
-                  <TouchableOpacity onPress={() => setStep('menu')}>
-                    <Text style={styles.editItemsLink}>Browse Menu</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
+            <View style={styles.stepWrapper}>
+              <ScrollView
+                style={styles.scrollBody}
+                contentContainerStyle={[
+                  styles.checkoutScrollContent,
+                  keyboardVisible && { paddingBottom: 20 },
+                ]}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
               {/* Unified Single Stacked Input Card matching webMenu CheckoutPage */}
               <View style={styles.stackedCard}>
                 <View style={styles.stackedTopStrip}>
@@ -1066,28 +1099,113 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                   <View style={styles.stackedFieldCol}>
                     <Text style={styles.stackedLabel}>Phone Number</Text>
                     <View style={styles.phoneInputRow}>
-                      <Text style={styles.countryPrefix}>+91</Text>
+                      <TouchableOpacity
+                        style={styles.countryPickerBtn}
+                        onPress={() => setCountryPickerTarget('primary')}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Select country code, currently ${primaryCountry.name} ${primaryCountry.dialCode}`}
+                      >
+                        <Text style={styles.countryFlag}>{primaryCountry.flag}</Text>
+                        <Text style={styles.countryPrefix}>{primaryCountry.dialCode}</Text>
+                        <Ionicons name="chevron-down" size={13} color={COLORS.primaryDark} />
+                      </TouchableOpacity>
                       <TextInput
                         style={styles.phoneField}
-                        placeholder="10-digit mobile number"
+                        placeholder={
+                          primaryCountry.dialCode === '+91'
+                            ? '10-digit mobile number'
+                            : 'Enter phone number'
+                        }
                         placeholderTextColor={COLORS.textLight}
-                        keyboardType="number-pad"
-                        maxLength={10}
+                        keyboardType="phone-pad"
+                        maxLength={primaryCountry.maxDigits || 15}
                         value={phone}
                         onChangeText={(val) => {
-                          setPhone(extract10Digits(val));
+                          setPhone(sanitizePhoneDigits(val, primaryCountry));
                           if (validationError) setValidationError(null);
                         }}
                       />
                     </View>
                   </View>
-                  {phone.length === 10 && isValidIndianMobile(phone) && (
+                  {isValidPhoneForCountry(phone, primaryCountry) && (
                     <Ionicons name="checkmark" size={18} color={COLORS.success} />
+                  )}
+                  {!showAdditionalPhone && (
+                    <TouchableOpacity
+                      style={styles.addPhoneBtn}
+                      onPress={() => {
+                        setAdditionalCountry(DEFAULT_COUNTRY);
+                        setShowAdditionalPhone(true);
+                        if (validationError) setValidationError(null);
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add additional phone number"
+                    >
+                      <Ionicons name="add" size={18} color={COLORS.primaryDark} />
+                    </TouchableOpacity>
                   )}
                 </View>
 
+                {/* Row 2b: Optional Additional Phone */}
+                {showAdditionalPhone && (
+                  <View style={[styles.stackedRow, styles.stackedDivider]}>
+                    <Ionicons name="call-outline" size={18} color={COLORS.primary} />
+                    <View style={styles.stackedFieldCol}>
+                      <Text style={styles.stackedLabel}>Additional Phone Number (Optional)</Text>
+                      <View style={styles.phoneInputRow}>
+                        <TouchableOpacity
+                          style={styles.countryPickerBtn}
+                          onPress={() => setCountryPickerTarget('additional')}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Select country code for additional number, currently ${additionalCountry.name} ${additionalCountry.dialCode}`}
+                        >
+                          <Text style={styles.countryFlag}>{additionalCountry.flag}</Text>
+                          <Text style={styles.countryPrefix}>{additionalCountry.dialCode}</Text>
+                          <Ionicons name="chevron-down" size={13} color={COLORS.primaryDark} />
+                        </TouchableOpacity>
+                        <TextInput
+                          style={styles.phoneField}
+                          placeholder={
+                            additionalCountry.dialCode === '+91'
+                              ? '10-digit mobile number'
+                              : 'Enter additional number'
+                          }
+                          placeholderTextColor={COLORS.textLight}
+                          keyboardType="phone-pad"
+                          maxLength={additionalCountry.maxDigits || 15}
+                          value={additionalPhone}
+                          onChangeText={(val) => {
+                            setAdditionalPhone(sanitizePhoneDigits(val, additionalCountry));
+                            if (validationError) setValidationError(null);
+                          }}
+                        />
+                      </View>
+                    </View>
+                    {additionalPhone.length > 0 && isValidPhoneForCountry(additionalPhone, additionalCountry) && (
+                      <Ionicons name="checkmark" size={18} color={COLORS.success} />
+                    )}
+                    <TouchableOpacity
+                      style={styles.removePhoneBtn}
+                      onPress={() => {
+                        setAdditionalPhone('');
+                        setAdditionalCountry(DEFAULT_COUNTRY);
+                        setShowAdditionalPhone(false);
+                        if (validationError) setValidationError(null);
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove additional phone number"
+                    >
+                      <Ionicons name="close" size={16} color={COLORS.textSecondary} />
+                    </TouchableOpacity>
+                  </View>
+                )}
+
                 {/* Pickup date and time */}
-                <View style={[styles.stackedDivider, { gap: 10, paddingVertical: 12, paddingHorizontal: 14 }]}>
+                <View style={[styles.stackedDivider, styles.pickupSection]}>
                   <TouchableOpacity
                     style={styles.pickupTapArea}
                     onPress={() => handleModeSelect('schedule')}
@@ -1138,10 +1256,10 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                   </View>
                 </View>
 
-                <View style={{ gap: 6, paddingVertical: 10, paddingHorizontal: 14 }}>
+                <View style={styles.stockSection}>
                   {cart.map(line => {
                     if (line.custom) return (
-                      <Text key={line.id} style={{ color: COLORS.textSecondary }}>
+                      <Text key={line.id} style={styles.stockMeta}>
                         {line.name} · {line.variant} · Custom kitchen request
                       </Text>
                     );
@@ -1154,15 +1272,15 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                       <TouchableOpacity key={line.id} accessibilityRole="checkbox" disabled={disabled}
                         accessibilityState={{ checked: selected, disabled }} aria-checked={selected}
                         onPress={() => setChoices(prev => ({ ...prev, [line.id]: !selected }))}
-                        style={[styles.stackedRow, { paddingHorizontal: 0 }]}>
-                        <Ionicons name={selected ? 'checkbox' : 'square-outline'} size={22}
+                        style={styles.stockCheckRow}>
+                        <Ionicons name={selected ? 'checkbox' : 'square-outline'} size={20}
                           color={disabled ? COLORS.textSecondary : COLORS.primary} />
                         <View style={{ flex: 1 }}>
-                          <Text style={{ color: COLORS.textPrimary }}>Use existing {line.name} {line.variant}</Text>
-                          <Text style={{ color: COLORS.textSecondary }}>{live} live{!isEditing && (' · ' + baking + ' baking' + (fresh ? ' · Bake ' + fresh + ' new' : ''))}</Text>
+                          <Text style={styles.stockTitle} numberOfLines={1}>Use existing {line.name} {line.variant}</Text>
+                          <Text style={styles.stockMeta}>{live} live{!isEditing && (' · ' + baking + ' baking' + (fresh ? ' · Bake ' + fresh + ' new' : ''))}</Text>
                         </View>
                       </TouchableOpacity>
-                    ) : <Text key={line.id} style={{ color: COLORS.textSecondary }}>{line.name} {line.variant} · {live} live</Text>;
+                    ) : <Text key={line.id} style={styles.stockMeta}>{line.name} {line.variant} · {live} live</Text>;
                   })}
                 </View>
 
@@ -1185,53 +1303,76 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                 </View>
               </View>
 
-              {validationError && (
-                <View style={styles.errorBanner}>
-                  <Ionicons name="warning-outline" size={16} color={COLORS.danger} />
-                  <Text style={styles.errorBannerText}>{validationError}</Text>
+              <Bill
+                subtotal={cartTotal}
+                discount={discount}
+                setDiscount={setDiscount}
+                payment={payment}
+                setPayment={isEditing ? null : setPayment}
+                direct={directSale}
+                order={editingOrder}
+                cartItems={cart}
+                onEditItems={() => setStep(cart.length > 0 ? 'cart' : 'menu')}
+                style={styles.checkoutBillCard}
+              />
+              </ScrollView>
+
+              {!keyboardVisible && (
+                <View
+                  style={[
+                    styles.checkoutBottomFooter,
+                    { paddingBottom: Math.max(insets.bottom, 12) },
+                  ]}
+                >
+                  {validationError && (
+                    <View style={styles.errorBanner}>
+                      <Ionicons name="warning-outline" size={16} color={COLORS.danger} />
+                      <Text style={styles.errorBannerText}>{validationError}</Text>
+                    </View>
+                  )}
+
+                  {errorMessage && (
+                    <View style={styles.errorBanner}>
+                      <Ionicons name="alert-circle-outline" size={16} color={COLORS.danger} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.errorBannerTitle}>Order Could Not Be Saved</Text>
+                        <Text style={styles.errorBannerText}>{errorMessage}</Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Primary Pill CTA Button pinned at bottom */}
+                  {cart.length === 0 ? (
+                    <TouchableOpacity
+                      style={styles.primaryPillBtn}
+                      onPress={() => setStep('menu')}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.primaryPillBtnText}>Browse Menu to Order</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={[styles.primaryPillBtn, isSubmitting && { opacity: 0.6 }]}
+                      onPress={handleSubmitOrder}
+                      disabled={isSubmitting}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.primaryPillBtnText}>
+                        {isSubmitting
+                          ? isEditing
+                            ? 'Saving Changes...'
+                            : 'Placing Order...'
+                          : directSale
+                          ? `Confirm takeaway • ${amountLabel}`
+                          : isEditing
+                          ? `Save Order Changes • ${amountLabel}`
+                          : `Place Order • ${amountLabel}`}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
-
-              {errorMessage && (
-                <View style={styles.errorBanner}>
-                  <Ionicons name="alert-circle-outline" size={16} color={COLORS.danger} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.errorBannerTitle}>Order Could Not Be Saved</Text>
-                    <Text style={styles.errorBannerText}>{errorMessage}</Text>
-                  </View>
-                </View>
-              )}
-
-              {/* Primary Pill CTA Button */}
-              {cart.length === 0 ? (
-                <TouchableOpacity
-                  style={styles.primaryPillBtn}
-                  onPress={() => setStep('menu')}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.primaryPillBtnText}>Browse Menu to Order</Text>
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity
-                  style={[styles.primaryPillBtn, isSubmitting && { opacity: 0.6 }]}
-                  onPress={handleSubmitOrder}
-                  disabled={isSubmitting}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.primaryPillBtnText}>
-                    {isSubmitting
-                      ? isEditing
-                        ? 'Saving Changes...'
-                        : 'Placing Order...'
-                      : directSale
-                      ? `Confirm takeaway • ₹${cartTotal}`
-                      : isEditing
-                      ? `Save Order Changes • ₹${cartTotal}`
-                      : `Place Order • ₹${cartTotal}`}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </ScrollView>
+            </View>
           )}
         </View>
       </KeyboardAvoidingView>
@@ -1255,6 +1396,25 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
         onClose={() => setDateTimeModalOpen(false)}
         onConfirm={handleModalConfirm}
       />
+
+      {/* Country Code Picker Modal */}
+      <CountryCodePicker
+        visible={Boolean(countryPickerTarget)}
+        selectedCountry={
+          countryPickerTarget === 'additional' ? additionalCountry : primaryCountry
+        }
+        onSelect={(country) => {
+          if (countryPickerTarget === 'additional') {
+            setAdditionalCountry(country);
+            setAdditionalPhone((prev) => sanitizePhoneDigits(prev, country));
+          } else {
+            setPrimaryCountry(country);
+            setPhone((prev) => sanitizePhoneDigits(prev, country));
+          }
+          if (validationError) setValidationError(null);
+        }}
+        onClose={() => setCountryPickerTarget(null)}
+      />
     </Modal>
   );
 };
@@ -1266,13 +1426,11 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetContainer: {
+    flex: 1,
     width: '100%',
     backgroundColor: COLORS.background,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    height: '93%',
-    maxHeight: '93%',
-    flexShrink: 1,
     overflow: 'hidden',
     ...SHADOWS.lg,
   },
@@ -1980,37 +2138,49 @@ const styles = StyleSheet.create({
     color: COLORS.primaryDark,
   },
   checkoutScrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-    gap: 14,
-  },
-  summaryStripCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingTop: 10,
+    paddingBottom: 14,
+    gap: 10,
+  },
+  checkoutBottomFooter: {
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 8,
+    ...SHADOWS.md,
+  },
+  checkoutBillCard: {
+    marginVertical: 0,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  pickupSection: {
+    gap: 7,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  stockSection: {
+    gap: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+  },
+  stockCheckRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    ...SHADOWS.sm,
+    gap: 8,
+    paddingVertical: 2,
   },
-  summaryStripText: {
+  stockTitle: {
     fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  stockMeta: {
+    fontSize: 11,
     color: COLORS.textSecondary,
-    fontWeight: '500',
-  },
-  summaryStripRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  summaryStripTotal: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: COLORS.primaryDark,
   },
   editItemsLink: {
     fontSize: 12,
@@ -2028,7 +2198,7 @@ const styles = StyleSheet.create({
   },
   stackedTopStrip: {
     backgroundColor: COLORS.primary,
-    paddingVertical: 7,
+    paddingVertical: 5,
     paddingHorizontal: 12,
     alignItems: 'center',
   },
@@ -2041,9 +2211,9 @@ const styles = StyleSheet.create({
   stackedRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 10,
   },
   stackedDivider: {
     borderBottomWidth: 1,
@@ -2054,26 +2224,41 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   stackedLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
     color: COLORS.textSecondary,
-    marginBottom: 2,
+    marginBottom: 1,
   },
   stackedInput: {
     fontSize: 14,
     fontWeight: '700',
     color: COLORS.textPrimary,
-    paddingVertical: 2,
+    paddingVertical: 1,
   },
   phoneInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+  },
+  countryPickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 9,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  countryFlag: {
+    fontSize: 14,
   },
   countryPrefix: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
     color: COLORS.primaryDark,
-    marginRight: 6,
+    fontVariant: ['tabular-nums'],
   },
   phoneField: {
     flex: 1,
@@ -2081,6 +2266,27 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.textPrimary,
     paddingVertical: 2,
+    minWidth: 0,
+  },
+  addPhoneBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removePhoneBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pickupTapArea: {
     flexDirection: 'row',
@@ -2101,7 +2307,7 @@ const styles = StyleSheet.create({
   modePill: {
     backgroundColor: COLORS.primaryLight,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 16,
   },
   modePillActive: {
@@ -2140,7 +2346,7 @@ const styles = StyleSheet.create({
   },
   primaryPillBtn: {
     backgroundColor: COLORS.primary,
-    paddingVertical: 15,
+    paddingVertical: 13,
     borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',

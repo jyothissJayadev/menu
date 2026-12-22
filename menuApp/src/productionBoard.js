@@ -1,3 +1,18 @@
+export function displayOrderNumber(order) {
+  const number = order?.orderNumber ?? order?.orderNo?.replace(/^ORD-/i, '');
+  return /^\d{1,23}$/.test(number) ? String(number) : '—';
+}
+
+export function orderReference(order) {
+  const number = displayOrderNumber(order);
+  return number === '—' ? number : '#' + number;
+}
+
+export function matchesOrderReference(order, query) {
+  const term = query.trim().replace(/^(?:#|ORD-)/i, '');
+  return !!term && displayOrderNumber(order).includes(term);
+}
+
 // Lavino's shop clock is IST, including when a staff phone is in another zone.
 const minute = 60000;
 export const finishBeforePickup = 30;
@@ -59,14 +74,19 @@ export function scheduledAt(order) {
   return parseSlot(pickupDay(order), order.time);
 }
 
+export function isActiveOrder(order) {
+  return !['delivered', 'cancelled'].includes(order.status);
+}
+
 export function orderTiming(order, now) {
   const due = scheduledAt(order);
   if (due === null) {
     const placed = placedAt(order);
-    return { rank: 1, sortTime: -placed, group: placed ? 'ASAP · ' + dateLabel(placed, now) : 'ASAP' };
+    return { overdue: false, rank: 1, sortTime: -placed, group: placed ? 'ASAP · ' + dateLabel(placed, now) : 'ASAP' };
   }
   const overdue = due < now;
   return {
+    overdue,
     rank: overdue ? 0 : 2,
     sortTime: due,
     group: (overdue ? 'Overdue · ' : '') + dateLabel(due, now),
@@ -117,6 +137,10 @@ export function kitchenActivity(batch) {
     const orderNo = event.orderNo || (action === 'Requested' && batch.orderNo);
     let label = kitchenLabels[action] || action;
     if (action === 'Requested') label = orderNo || batch.orderId ? activityLabels.pending : 'Cake requested';
+    if (action === 'Received' || action === 'available → transferred') {
+      label = event.destination === 'new' ? 'Main → New' : 'New → Main';
+    }
+    if (event.requestCancelled) label = 'Request cancelled';
     if (event.reworkId) label = 'Back to Making';
     const destination = action === 'cooking → available' ? 'For display'
       : action === 'cooking → reserved' ? 'For order' : null;
@@ -215,10 +239,15 @@ export function productionBoard(batches, orders) {
         qty: batch[stage], timed: Boolean(target || (order && !asap)), pickup });
     }
     for (const [index, e] of (batch.history || []).entries()) {
-      if (e.action !== 'Order cancelled') continue;
+      if (e.action === 'available → transferred') {
+        history.push({ id: batch._id + '/transfer/' + index, batch, stage: 'history',
+          transfer: e.destination === 'new' ? 'Main → New' : 'New → Main',
+          at: Date.parse(e.at), by: e.by, moved: e.qty, exits: [], stock: {} });
+      }
+      if (e.action !== 'Order cancelled' && !e.requestCancelled) continue;
       history.push({ id: batch._id + '/cancel/' + index, batch, order: byId.get(e.orderId),
         stage: 'history', at: Date.parse(e.at), by: e.by, qty: 0, reverted: e.qty,
-        cancelled: true, orderNo: e.orderNo, exits: [], stock: {} });
+        cancelled: true, requestCancelled: e.requestCancelled, orderNo: e.orderNo, exits: [], stock: {} });
     }
     const lots = completedLots(batch);
     for (const lot of lots) {
@@ -257,7 +286,7 @@ export function sectionsFor(rows, tab, now, expanded, focused) {
     const key = overdue ? 'overdue' : dayKey(row.at);
     if (!groups.has(key)) groups.set(key, { key, title: overdue ? 'Overdue' : dateLabel(row.at, now), qty: 0, data: [] });
     const section = groups.get(key);
-    section.qty += row.qty || row.reverted || 0;
+    section.qty += row.qty || row.reverted || row.moved || 0;
     section.data.push(row);
   }
   return [...groups.values()].sort((a, b) => {
@@ -265,8 +294,7 @@ export function sectionsFor(rows, tab, now, expanded, focused) {
     if (b.key === 'overdue') return 1;
     return (tab === 'baking' ? 1 : -1) * a.key.localeCompare(b.key);
   }).map(section => {
-    const future = tab === 'baking' && section.key !== 'overdue' && section.key > dayKey(now);
-    const open = Boolean(focused) || Boolean(expanded[section.key] ?? !future);
+    const open = Boolean(focused) || expanded[section.key] !== false;
     const data = open ? section.data : [];
     const lines = tab === 'live' ? data.filter((_, i) => i % 2 === 0).map((row, i) => [row, data[i * 2 + 1]]) : data;
     return { ...section, open, data: lines };
@@ -295,4 +323,12 @@ export function receiptActivity(order) {
     lines.push(line('Cancelled', finalEvent?.at || order.cancelledAt, finalEvent?.by));
   }
   return lines;
+}
+
+export function inShop(order, shop) {
+  return shop === 'all' || (order.location || 'main') === shop;
+}
+
+export function orderShopName(order) {
+  return order.location === 'new' ? 'New' : 'Main';
 }

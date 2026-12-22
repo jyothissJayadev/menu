@@ -81,8 +81,8 @@ def advance(identifier: str, body=Depends(read_body), database=Depends(db), user
 
 @router.patch("/{identifier}/corrections")
 def correct(identifier: str, body=Depends(read_body), database=Depends(db), user=Depends(staff)):
-    if body.get("action") not in ("remove", "revert"):
-        fail(400, "Choose a reversal or removal.")
+    if body.get("action") not in ("remove", "revert", "cancel"):
+        fail(400, "Choose a reversal, removal or cancellation.")
     return change_batch(identifier, body, database, user)
 
 
@@ -101,6 +101,13 @@ def change_batch(identifier, body, database, user):
         b = database.kitchen.find_one({"_id": order_id(identifier)})
         if not b or b["revision"] != body.get("revision"):
             fail(409, "Batch changed. Refresh and try again.")
+        if action == "cancel":
+            if stage not in ("pending", "cooking"):
+                fail(400, "Only unfinished requests can be cancelled.")
+            if b.get("orderId"):
+                fail(409, "Edit or cancel the customer order instead.")
+            move(b, stage, "cancelled", qty, user, reason=reason.strip(), requestCancelled=True)
+            return b, [("kitchen", b)]
         destination = {
             ("advance", "pending"): "cooking",
             ("advance", "cooking"): "reserved" if b["orderId"] else "available",
@@ -145,3 +152,77 @@ def change_batch(identifier, body, database, user):
         move(b, stage, destination, qty, user, reason=reason, completion=completion)
         return b, [("kitchen", b)]
     return response(atomic(database, change))
+
+
+def available_lots(b):
+    """Replay completion movements in the same order as the chiller cards."""
+    lots = []
+    for index, e in enumerate(b["history"]):
+        src, _, dst = e["action"].partition(" → ")
+        if not dst:
+            continue
+        def bucket(stage):
+            return (stage, e.get("orderNo") if stage in ("reserved", "sold") else None)
+        if src in ("pending", "cooking") and dst in ("available", "reserved", "sold"):
+            lots.append((index, e["at"], {bucket(dst): e["qty"]}))
+        elif src in ("available", "reserved", "sold"):
+            left = e["qty"]
+            for _, _, counts in sorted(lots, key=lambda lot: lot[0] != e.get("completion")):
+                n = min(left, counts.get(bucket(src), 0))
+                if n:
+                    counts[bucket(src)] -= n
+                    counts[bucket(dst)] = counts.get(bucket(dst), 0) + n
+                    left -= n
+                if not left:
+                    break
+    left = b["available"]
+    for index, at, counts in lots:
+        n = min(left, counts.get(("available", None), 0))
+        if n:
+            yield index, at, n
+            left -= n
+    if left:  # Opening balances and received stock have no production event.
+        yield None, b["createdAt"], left
+
+
+@router.post("/transfer")
+def transfer(body=Depends(read_body), database=Depends(db), user=Depends(staff)):
+    source = body.get("from")
+    lines = body.get("items")
+    if source not in ("main", "new") or not isinstance(lines, list) or not 1 <= len(lines) <= 100:
+        fail(400, "Choose a shop and up to 100 batches.")
+    target = "new" if source == "main" else "main"
+
+    def commit():
+        writes, seen = [], set()
+        total = 0
+        for line in lines:
+            if not isinstance(line, dict) or type(line.get("qty")) is not int or line["qty"] < 1:
+                fail(400, "Choose a positive whole quantity.")
+            bid = order_id(line.get("batchId"))
+            if bid in seen:
+                fail(400, "Select each batch once.")
+            seen.add(bid)
+            b = database.kitchen.find_one({"_id": bid})
+            left = line["qty"]
+            if (not b or b.get("location", "main") != source or b["revision"] != line.get("revision")
+                    or left > b["available"]):
+                fail(409, "Chiller stock changed. Refresh and select cakes again.")
+            total += left
+            for index, at, count in list(available_lots(b)):
+                qty = min(left, count)
+                incoming = batch(b, qty, user)
+                origin = b.get("originBatch", bid)
+                incoming.update(location=target, originBatch=origin, createdAt=at, pending=0,
+                                available=qty, history=[event(user, "Received", qty=qty,
+                                sourceBatch=bid, shopFrom=source, destination=target)])
+                move(b, "available", "transferred", qty, user, completion=index,
+                     destination=target, shopFrom=source, destinationBatch=incoming["_id"])
+                writes.append(("kitchen", incoming))
+                left -= qty
+                if not left:
+                    break
+            writes.append(("kitchen", b))
+        return {"qty": total, "location": target}, writes
+
+    return response(atomic(database, commit))

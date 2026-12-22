@@ -1,3 +1,4 @@
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
 
@@ -7,6 +8,19 @@ from ..common import boolean, clean_fields, fail, now, number, oid, text_value
 from .database import insert
 
 CATEGORY_ORDER = [("position", 1), ("createdAt", 1)]
+
+
+def custom_weights(item):
+    """Transient order choices. Never add these to the editable menu variants."""
+    base = next((v for v in item.get("variants") or [] if v["weight"] == "1 kg"), None)
+    if not base:
+        return []
+    rate = Decimal(str(base.get("offerPrice") or base["price"]))
+    choices = []
+    for halves in range(3, 11):
+        price = (rate * halves / 2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        choices.append({"weight": f"{halves / 2:g} kg", "price": float(price)})
+    return choices
 
 
 def by_name(database, name, position):

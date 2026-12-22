@@ -7,7 +7,8 @@ from fastapi import Depends
 from bson import ObjectId
 from pymongo import ReturnDocument
 from ..middleware.auth import staff_account
-from ..services.production import atomic, checkpoint, reconcile, demand, key
+from ..services.production import atomic, checkpoint, reconcile, demand, key, save
+from ..services.billing import price, balance, record
 
 from ..common import fail, now, oid, response, text_value
 from ..middleware.request_body import read_body
@@ -18,7 +19,13 @@ from ..models.shop import shop_status
 
 def formatted_phone(value):
     phone = text_value(value).strip() if value else ""
+    if not phone:
+        return ""
     digits = re.sub(r"[^0-9]", "", phone)
+    if phone.startswith("+"):
+        if len(digits) == 12 and digits.startswith("91"):
+            return f"+91 {digits[2:]}"
+        return re.sub(r"\s+", " ", phone)
     if len(digits) == 12 and digits.startswith("91"):
         return f"+91 {digits[2:]}"
     if len(digits) == 10:
@@ -90,7 +97,7 @@ def save_order(body, database, staff=False):
         raw = json.dumps([user["id"], body], sort_keys=True)
         submission = hashlib.sha256(raw.encode()).hexdigest()
         checkpoint(database)
-        projection = None if staff else {"history": 0, "submission": 0}
+        projection = None if staff else {"history": 0, "submission": 0, "payments": 0, "discount.reason": 0}
         duplicate = database.orders.find_one({"submission": submission}, projection)
         if duplicate:
             return response(duplicate, 201)
@@ -103,20 +110,28 @@ def save_order(body, database, staff=False):
     validate_pickup(mode, body)
     if mode == "pickup" and body.get("time", "ASAP").strip().upper() == "ASAP":
         body = {**body, "time": "ASAP"}
+    location = body.get("location", user.get("activeShop", "main")) if staff else "main"
+    if location not in ("main", "new"):
+        fail(400, "Choose Main or New.")
     order_number = next_number(database)
     template = {
-        "_id": ObjectId(), "createdAt": now(), "pickupType": mode,
+        "_id": ObjectId(), "createdAt": now(), "pickupType": mode, "location": location,
         "orderNumber": order_number, "orderNo": f"ORD-{order_number}",
-        "items": items, "total": round(sum(item["price"] * item["qty"] for item in items), 2),
+        "items": items,
         "table": text_value(body.get("table") or "Takeaway"),
         "name": text_value(body.get("name", "Guest") or "Customer"),
         "phone": formatted_phone(body.get("phone")),
+        "additionalPhone": formatted_phone(body.get("additionalPhone")),
         "date": text_value(body.get("date") or "Today"),
         "time": text_value(body.get("time") or "ASAP"),
         "notes": text_value(body.get("notes") or ""),
         "bufferMinutes": FINISH_BEFORE_PICKUP,
         "status": "pending", "startTime": now(),
     }
+    template["payments"] = []
+    price(template, body.get("discount") if staff else None)
+    if staff and body.get("payment") is not None:
+        record(template, body["payment"], user)
     if token:
         template["submission"] = submission
     if mode == "direct":
@@ -137,6 +152,7 @@ def save_order(body, database, staff=False):
                                   if isinstance(raw.get("useExisting"), bool)})
     saved = atomic(database, create)
     if not staff:
+        saved.pop("payments", None)
         saved.pop("history", None)
         saved.pop("submission", None)
     return response(saved, 201)
@@ -149,7 +165,7 @@ def list_orders(database=Depends(db)):
 
 def get_order(orderId: str, database=Depends(db)):
     checkpoint(database)
-    order = database.orders.find_one({"_id": oid(orderId)}, {"companyId": 0, "history": 0, "submission": 0})
+    order = database.orders.find_one({"_id": oid(orderId)}, {"companyId": 0, "history": 0, "submission": 0, "payments": 0, "discount.reason": 0})
     if not order:
         fail(404, "Order not found")
     return response(order)
@@ -181,6 +197,9 @@ def edit(orderId, body, database, user):
             fail(400, "Customer phone is required")
         updates["phone"] = phone
 
+    if "additionalPhone" in body:
+        updates["additionalPhone"] = formatted_phone(body.get("additionalPhone"))
+
     if "date" in body:
         updates["date"] = text_value(body.get("date") or "Today").strip() or "Today"
 
@@ -203,7 +222,13 @@ def edit(orderId, body, database, user):
             existing_items=existing.get("items"),
         )
         updates["items"] = items
-        updates["total"] = round(sum(item["price"] * item["qty"] for item in items), 2)
+
+    if "discount" in body or "items" in updates:
+        priced = {**existing, **updates}
+        price(priced, body.get("discount", existing.get("discount")))
+        for field in ("subtotal", "discount", "total", "balanceDue", "refundDue", "paymentStatus"):
+            if field in priced:
+                updates[field] = priced[field]
 
     if "pickupType" in body:
         if body["pickupType"] not in ("direct", "scheduled", "pickup"):
@@ -275,7 +300,34 @@ def order_status(orderId: str, body=Depends(read_body), database=Depends(db), us
                 fail(409, "Only returned takeaway sales can go directly back to stock.")
         if target == "cancelled":
             order["cancelReason"] = text_value(body.get("reason") or "Cancelled by shop")
+        if "revision" in body and body["revision"] != order.get("revision"):
+            fail(409, "Order changed. Reopen the order to check the balance.")
+        if target == "delivered" and order.get("balanceDue") and body.get("credit") is not True:
+            fail(409, "Collect the balance or confirm delivery on credit.")
+        balance(order, target)
         return reconcile(database, order, user, "Status changed", target,
                          use_stock=not order.get("notes", "").strip(),
                          reason=order.get("cancelReason"))
+    return response(atomic(database, change))
+
+
+def payment(orderId: str, body=Depends(read_body), database=Depends(db), user=Depends(staff_account)):
+    def change():
+        order = database.orders.find_one({"_id": oid(orderId)})
+        if not order:
+            fail(404, "Order not found")
+        if not record(order, body, user):
+            return order, []
+        if body.get("revision") != order.get("revision"):
+            fail(409, "Order changed. Refresh and check the balance.")
+        if body.get("deliver"):
+            if order["status"] != "ready" or order["paymentStatus"] != "paid" or body["type"] != "payment":
+                fail(409, "Finish preparation and collect the full balance first.")
+            return reconcile(database, order, user, "Paid and delivered", "delivered")
+        # Keep the archive grouped by the order event, not a later collection.
+        archived_at = order.get("updatedAt")
+        result = save(order, [], user, "Refund recorded" if body["type"] == "refund" else "Payment recorded")
+        if archived_at and order["status"] in ("delivered", "cancelled"):
+            order["updatedAt"] = archived_at
+        return result
     return response(atomic(database, change))

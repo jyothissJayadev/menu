@@ -117,8 +117,8 @@ export const COLORS = {
 
   // Liquid Glass Material Tokens (for floating navigation & chrome only)
   glass: {
-    lightTintBg: 'rgba(255, 255, 255, 0.28)',
-    chromeTintBg: 'rgba(248, 246, 252, 0.72)',
+    lightTintBg: 'rgba(250, 248, 253, 0.78)',
+    chromeTintBg: 'rgba(250, 248, 253, 0.90)',
     modalTintBg: '#FAF8FD',
     darkTintBg: 'rgba(42, 14, 96, 0.62)',
     solidLightBg: '#FFFFFF',

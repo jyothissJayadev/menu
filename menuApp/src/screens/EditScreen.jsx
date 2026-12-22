@@ -126,12 +126,12 @@ export const EditScreen = () => {
   );
 
   return (
-    <View style={styles.safeArea}>
+    <BlurTargetView ref={blurTargetRef} style={styles.safeArea}>
       <View pointerEvents="none" style={styles.ambientTop} />
       <View pointerEvents="none" style={styles.ambientBottom} />
 
       {activeSection === 'finance' ? (
-        <AnalyticsScreen onBack={handleBack} />
+        <AnalyticsScreen embedded onBack={handleBack} />
       ) : (
         <>
           <Header />
@@ -161,43 +161,41 @@ export const EditScreen = () => {
                 </View>
               </View>
 
-              <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+              <View style={{ flex: 1 }}>
                 {activeSection === 'menu' ? (
                   <MenuManagementScreen embedded />
                 ) : (
                   <CookingFeatureBanner />
                 )}
-              </BlurTargetView>
+              </View>
             </>
           ) : (
-            <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
-              <ScrollView
-                contentContainerStyle={styles.hubContent}
-                showsVerticalScrollIndicator={false}
-              >
-                <View style={styles.hubTitleWrap}>
-                  <Text style={styles.hubTitle}>Catalog</Text>
-                  <Text style={styles.hubSubtitle}>
-                    Choose Menu, Stock, or Finance
-                  </Text>
-                </View>
+            <ScrollView
+              contentContainerStyle={styles.hubContent}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.hubTitleWrap}>
+                <Text style={styles.hubTitle}>Catalog</Text>
+                <Text style={styles.hubSubtitle}>
+                  Choose Menu, Stock, or Finance
+                </Text>
+              </View>
 
-                <View style={styles.gridStack}>
-                  <View style={styles.gridRow}>
-                    {renderGridCard(gridCards[0])}
-                    {renderGridCard(gridCards[1])}
-                  </View>
-                  <View style={styles.gridRow}>
-                    {renderGridCard(gridCards[2])}
-                    <View style={styles.gridItem} />
-                  </View>
+              <View style={styles.gridStack}>
+                <View style={styles.gridRow}>
+                  {renderGridCard(gridCards[0])}
+                  {renderGridCard(gridCards[1])}
                 </View>
-              </ScrollView>
-            </BlurTargetView>
+                <View style={styles.gridRow}>
+                  {renderGridCard(gridCards[2])}
+                  <View style={styles.gridItem} />
+                </View>
+              </View>
+            </ScrollView>
           )}
         </>
       )}
-    </View>
+    </BlurTargetView>
   );
 };
 
