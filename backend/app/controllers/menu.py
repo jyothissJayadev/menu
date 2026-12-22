@@ -5,6 +5,8 @@ from pymongo import UpdateOne
 
 from ..services.cake_search import invalidate_references
 from ..common import fail, now, oid, response
+from ..middleware.auth import staff_account
+from ..models.staff import PERMISSIONS
 from ..middleware.request_body import read_body, read_image
 from ..models.database import db, insert, update
 from ..models.menu import (
@@ -19,11 +21,12 @@ def get_menu(all: str = "", database=Depends(db)):
     return menu_response(database, include_all=all == "true")
 
 
-def get_staff_menu(database=Depends(db)):
-    return menu_response(database, include_all=True, include_references=True)
+def get_staff_menu(database=Depends(db), user=Depends(staff_account)):
+    return menu_response(database, include_all=True, include_references=user["role"] in PERMISSIONS["menu"],
+                         include_making=user["role"] in PERMISSIONS["making"])
 
 
-def menu_response(database, *, include_all, include_references=False):
+def menu_response(database, *, include_all, include_references=False, include_making=True):
     categories = database.categories.find({}, {"companyId": 0}).sort(CATEGORY_ORDER)
     projection = {"companyId": 0}
     if not include_references:
@@ -39,7 +42,7 @@ def menu_response(database, *, include_all, include_references=False):
         ]}, {"location": 1, "itemId": 1, "variant": 1, "available": 1, "pending": 1, "cooking": 1, "orderId": 1}):
             if b.get("location", "main") != "main":
                 continue
-            if not b.get("orderId"):
+            if include_making and not b.get("orderId"):
                 stock[b["itemId"], b["variant"], "baking"] += b["pending"] + b["cooking"]
             stock[b["itemId"], b["variant"]] += b["available"]
         return stock, []

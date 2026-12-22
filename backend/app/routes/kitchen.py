@@ -13,6 +13,14 @@ staff = require_permission("orders")
 making = require_permission("making")
 
 
+def chiller_card(row):
+    # A batch may also contain unfinished and sold quantities. Return only live stock.
+    card = {k: row[k] for k in ("_id", "name", "variant", "itemId", "revision", "createdAt", "available", "reserved")}
+    card.update(location=row.get("location", "main"), pending=0, cooking=0, history=[],
+                orderNumbers={k: v for k, v in row.get("orderNumbers", {}).items() if k in row["reserved"]})
+    return card
+
+
 @router.get("")
 def board(since: int = -1, database=Depends(db), user=Depends(staff)):
     def read():
@@ -25,10 +33,7 @@ def board(since: int = -1, database=Depends(db), user=Depends(staff)):
             for row in database.kitchen.find({"$or": [{"available": {"$gt": 0}}, {"reserved": {"$ne": {}}}]}).sort("_id", -1):
                 if not row["available"] and not row.get("reserved"):
                     continue
-                card = {k: row[k] for k in ("_id", "name", "variant", "itemId", "revision", "createdAt", "available", "reserved")}
-                card.update(location=row.get("location", "main"), pending=0, cooking=0, history=[],
-                            orderNumbers={k: v for k, v in row.get("orderNumbers", {}).items() if k in row["reserved"]})
-                batches.append(card)
+                batches.append(chiller_card(row))
         else:
             batches = list(database.kitchen.find().sort("_id", -1))
         return {"revision": revision, "orders": orders, "batches": batches}, []
@@ -165,7 +170,8 @@ def change_batch(identifier, body, database, user):
                              version=b["revision"], reason=reason, completion=completion)
         move(b, stage, destination, qty, user, reason=reason, completion=completion)
         return b, [("kitchen", b)]
-    return response(atomic(database, change))
+    updated = atomic(database, change)
+    return response(chiller_card(updated) if user["role"] == "staff" else updated)
 
 
 def available_lots(b):

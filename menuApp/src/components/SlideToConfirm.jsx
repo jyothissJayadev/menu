@@ -296,7 +296,8 @@ export const SlideToConfirm = ({
           accessible
           accessibilityRole="adjustable"
           accessibilityLabel={accessibilityLabel || label}
-          accessibilityHint="Hold and drag right to confirm"
+          accessibilityState={{ disabled: Boolean(disabled || busy), busy }}
+          accessibilityHint={disabled ? undefined : 'Hold and drag right to confirm'}
           style={[
             styles.track,
             {

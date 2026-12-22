@@ -1,3 +1,5 @@
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { DeliverySlider } from './DeliverySlider';
 import { Bill, quote } from './Billing';
 import { orderReference, pickupDay } from '../productionBoard';
 // src/components/CreateOrderModal.jsx
@@ -257,7 +259,7 @@ function CustomCakeForm({ onAdd }) {
 }
 
 const OrderForm = ({ visible, onClose, editingOrder = null }) => {
-  const { items, shop, stock: lookupStock, batches, categories, createNewOrder, updateOrderDetails } = useApp();
+  const { currentUser, items, shop, stock: lookupStock, batches, categories, createNewOrder, updateOrderDetails } = useApp();
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   const isEditing = Boolean(editingOrder);
@@ -646,6 +648,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={step === 'custom' ? handleBack : onClose}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardAvoidingView
         style={styles.overlay}
         behavior="padding"
@@ -1067,22 +1070,16 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
               >
-              {/* Unified Single Stacked Input Card matching webMenu CheckoutPage */}
+              {/* Unified Customer & Pickup Card */}
               <View style={styles.stackedCard}>
-                <View style={styles.stackedTopStrip}>
-                  <Text style={styles.stackedTopStripText}>
-                    Freshly baked for pickup • Lavino Cake Studio
-                  </Text>
-                </View>
-
                 {/* Row 1: Name */}
                 <View style={[styles.stackedRow, styles.stackedDivider]}>
-                  <Ionicons name="person-outline" size={18} color={COLORS.textSecondary} />
+                  <Ionicons name="person-outline" size={17} color={COLORS.textSecondary} />
                   <View style={styles.stackedFieldCol}>
-                    <Text style={styles.stackedLabel}>Customer Name</Text>
+                    <Text style={styles.stackedLabel}>Customer name</Text>
                     <TextInput
                       style={styles.stackedInput}
-                      placeholder="Enter customer name"
+                      placeholder="Enter name"
                       placeholderTextColor={COLORS.textLight}
                       value={name}
                       onChangeText={(val) => {
@@ -1204,16 +1201,16 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                   </View>
                 )}
 
-                {/* Pickup date and time */}
+                {/* Pickup date and time — compact inline row */}
                 <View style={[styles.stackedDivider, styles.pickupSection]}>
                   <TouchableOpacity
                     style={styles.pickupTapArea}
                     onPress={() => handleModeSelect('schedule')}
                     activeOpacity={0.75}
                   >
-                    <Ionicons name="calendar-outline" size={18} color={COLORS.textSecondary} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.stackedLabel}>Pickup Date & Time</Text>
+                    <Ionicons name="calendar-outline" size={17} color={COLORS.textSecondary} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.stackedLabel}>Pickup</Text>
                       <Text
                         style={[
                           styles.pickupValueText,
@@ -1221,7 +1218,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                         ]}
                         numberOfLines={1}
                       >
-                        {pickupActive ? pickupDisplay : 'Choose pickup type'}
+                        {pickupActive ? pickupDisplay : 'Choose type'}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -1250,7 +1247,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                           hasScheduledSlot && styles.modePillTextActive,
                         ]}
                       >
-                        Scheduled Pickup
+                        Schedule
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1268,36 +1265,93 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                     const disabled = !live && !baking;
                     const selected = !disabled && checked(line);
                     const fresh = selected ? Math.max(0, line.quantity - live - baking) : line.quantity;
-                    return pickupMode === 'schedule' ? (
-                      <TouchableOpacity key={line.id} accessibilityRole="checkbox" disabled={disabled}
-                        accessibilityState={{ checked: selected, disabled }} aria-checked={selected}
-                        onPress={() => setChoices(prev => ({ ...prev, [line.id]: !selected }))}
-                        style={styles.stockCheckRow}>
-                        <Ionicons name={selected ? 'checkbox' : 'square-outline'} size={20}
-                          color={disabled ? COLORS.textSecondary : COLORS.primary} />
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.stockTitle} numberOfLines={1}>Use existing {line.name} {line.variant}</Text>
-                          <Text style={styles.stockMeta}>{live} live{!isEditing && (' · ' + baking + ' baking' + (fresh ? ' · Bake ' + fresh + ' new' : ''))}</Text>
+
+                    if (pickupMode === 'now') {
+                      const shortStock = live < line.quantity;
+                      return (
+                        <View
+                          key={line.id}
+                          style={[styles.stockCheckRow, shortStock && styles.stockCheckRowUnavailable]}
+                        >
+                          <Ionicons
+                            name={shortStock ? 'alert-circle-outline' : 'checkmark-circle'}
+                            size={18}
+                            color={shortStock ? COLORS.danger : COLORS.success}
+                          />
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={[styles.stockTitle, shortStock && styles.stockTitleUnavailable]} numberOfLines={1}>
+                              {line.name} {line.variant}
+                            </Text>
+                            <Text style={[styles.stockMeta, shortStock && styles.stockMetaUnavailable]}>
+                              {live === 0
+                                ? 'No live cake now'
+                                : shortStock
+                                ? `Only ${live} live · need ${line.quantity}`
+                                : `${live} live in chiller`}
+                            </Text>
+                          </View>
+                          {live === 0 && (
+                            <View style={styles.noLiveBadge}>
+                              <Text style={styles.noLiveBadgeText}>No live cake</Text>
+                            </View>
+                          )}
                         </View>
+                      );
+                    }
+
+                    return (
+                      <TouchableOpacity
+                        key={line.id}
+                        accessibilityRole="checkbox"
+                        disabled={disabled}
+                        accessibilityState={{ checked: selected, disabled }}
+                        aria-checked={selected}
+                        onPress={() => setChoices(prev => ({ ...prev, [line.id]: !selected }))}
+                        style={[
+                          styles.stockCheckRow,
+                          selected && styles.stockCheckRowSelected,
+                          disabled && styles.stockCheckRowUnavailable,
+                        ]}
+                      >
+                        <Ionicons
+                          name={disabled ? 'ban-outline' : selected ? 'checkbox' : 'square-outline'}
+                          size={20}
+                          color={disabled ? COLORS.danger : selected ? COLORS.primary : COLORS.textSecondary}
+                        />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text
+                            style={[styles.stockTitle, disabled && styles.stockTitleUnavailable]}
+                            numberOfLines={1}
+                          >
+                            Use existing {line.name} {line.variant}
+                          </Text>
+                          <Text style={[styles.stockMeta, disabled && styles.stockMetaUnavailable]}>
+                            {disabled
+                              ? `No live cake now${!isEditing ? ' · Bake fresh' : ''}`
+                              : `${live} live${!isEditing ? ' · ' + baking + ' baking' + (fresh ? ' · Bake ' + fresh + ' new' : '') : ''}`}
+                          </Text>
+                        </View>
+                        {disabled && (
+                          <View style={styles.noLiveBadge}>
+                            <Text style={styles.noLiveBadgeText}>No live</Text>
+                          </View>
+                        )}
                       </TouchableOpacity>
-                    ) : <Text key={line.id} style={styles.stockMeta}>{line.name} {line.variant} · {live} live</Text>;
+                    );
                   })}
                 </View>
 
                 {/* Row 4: Writing on Cake */}
                 <View style={styles.stackedRow}>
-                  <Ionicons name="sparkles-outline" size={18} color={COLORS.textSecondary} />
+                  <Ionicons name="create-outline" size={17} color={COLORS.textSecondary} />
                   <View style={styles.stackedFieldCol}>
-                    <Text style={styles.stackedLabel}>Writing on Cake (Optional)</Text>
+                    <Text style={styles.stackedLabel}>Writing on cake (optional)</Text>
                     <TextInput
                       style={styles.stackedInput}
                       placeholder="e.g. Happy Birthday..."
                       placeholderTextColor={COLORS.textLight}
                       value={notes}
-                      onChangeText={value => {
-
-                        setNotes(value);
-                      }}
+                      onChangeText={setNotes}
                     />
                   </View>
                 </View>
@@ -1350,6 +1404,8 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                     >
                       <Text style={styles.primaryPillBtnText}>Browse Menu to Order</Text>
                     </TouchableOpacity>
+                  ) : directSale && currentUser?.role === 'staff' ? (
+                    <DeliverySlider disabled={isSubmitting} onConfirm={handleSubmitOrder} />
                   ) : (
                     <TouchableOpacity
                       style={[styles.primaryPillBtn, isSubmitting && { opacity: 0.6 }]}
@@ -1376,6 +1432,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
           )}
         </View>
       </KeyboardAvoidingView>
+      </GestureHandlerRootView>
 
       {/* Item Detail Modal */}
       <OrderItemDetailModal stockLimit={takeaway ? stock : null}
@@ -2154,33 +2211,67 @@ const styles = StyleSheet.create({
   },
   checkoutBillCard: {
     marginVertical: 0,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
   },
   pickupSection: {
-    gap: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
     paddingVertical: 8,
     paddingHorizontal: 12,
   },
   stockSection: {
-    gap: 4,
-    paddingVertical: 7,
+    gap: 6,
+    paddingVertical: 8,
     paddingHorizontal: 12,
   },
   stockCheckRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingVertical: 2,
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  stockCheckRowSelected: {
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primaryBorderStrong,
+  },
+  stockCheckRowUnavailable: {
+    backgroundColor: COLORS.dangerLight,
+    borderColor: COLORS.dangerBorder,
   },
   stockTitle: {
     fontSize: 12,
     fontWeight: '600',
     color: COLORS.textPrimary,
   },
+  stockTitleUnavailable: {
+    color: COLORS.textSecondary,
+  },
   stockMeta: {
     fontSize: 11,
     color: COLORS.textSecondary,
+  },
+  stockMetaUnavailable: {
+    color: COLORS.danger,
+    fontWeight: '600',
+  },
+  noLiveBadge: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  noLiveBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.danger,
   },
   editItemsLink: {
     fontSize: 12,
@@ -2289,35 +2380,39 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pickupTapArea: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     minWidth: 0,
   },
   pickupValueText: {
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '700',
     color: COLORS.textPrimary,
   },
   modePillsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    flexShrink: 0,
   },
   modePill: {
-    backgroundColor: COLORS.primaryLight,
-    paddingHorizontal: 12,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 16,
+    borderRadius: 12,
   },
   modePillActive: {
     backgroundColor: COLORS.primary,
-    ...SHADOWS.sm,
+    borderColor: COLORS.primaryDark,
   },
   modePillText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.primaryDark,
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
   },
   modePillTextActive: {
     color: COLORS.textWhite,

@@ -1,3 +1,4 @@
+import { deliveryControl, hasFullWorkspace } from '../staffAccess';
 import { Bill, OrderPaymentSheet } from './Billing';
 import { ActivityTable } from './ActivityTable';
 import { KitchenLink } from './KitchenLink';
@@ -22,7 +23,7 @@ import { resolveMediaUrl } from '../services/api';
 import { LiquidFilterSheet } from './LiquidFilterSheet';
 import { PressableScale } from './PressableScale';
 import { orderReference, deliveryLabel, orderActivity, receiptActivity, scheduledAt } from '../productionBoard';
-import { SlideToConfirm } from './SlideToConfirm';
+import { DeliverySlider } from './DeliverySlider';
 
 function formatPrepDuration(totalMinutes) {
   const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
@@ -165,7 +166,8 @@ export const OrderDetailModal = ({
     return null;
   };
 
-  const revertTarget = getRevertTarget();
+  const readOnly = !hasFullWorkspace(currentUser?.role) && ['delivered', 'cancelled'].includes(activeOrder.status);
+  const revertTarget = readOnly ? null : getRevertTarget();
 
   const formattedTime = new Date(activeOrder.startTime).toLocaleTimeString([], {
     hour: '2-digit',
@@ -178,7 +180,9 @@ export const OrderDetailModal = ({
   });
 
   const orderLabel = orderReference(activeOrder);
-  const hasPrimaryFooter = currentUser?.role === 'staff' ? activeOrder.status === 'ready' : ['pending', 'cooking', 'ready', 'delivered'].includes(activeOrder.status);
+  const delivery = deliveryControl(currentUser?.role, activeOrder.status);
+  const hasPrimaryFooter = delivery || (hasFullWorkspace(currentUser?.role) &&
+    ['pending', 'cooking', 'delivered'].includes(activeOrder.status));
 
   return (
     <LiquidFilterSheet
@@ -189,7 +193,7 @@ export const OrderDetailModal = ({
       maxHeightRatio={0.86}
       headerRight={
         <View style={styles.headerBadges}>
-          {onEdit && (
+          {!readOnly && onEdit && (
             <PressableScale
               style={styles.editBtn}
               haptic="light"
@@ -209,17 +213,13 @@ export const OrderDetailModal = ({
       footer={
         hasPrimaryFooter ? (
           <View style={styles.actionsFooter}>
-            {['pending', 'cooking'].includes(activeOrder.status) && (
-            <KitchenLink order={activeOrder} onClose={onClose} />
-          )}
-
-          {activeOrder.status === 'ready' && (
-              <SlideToConfirm
-                label="Slide to Deliver"
-                color={COLORS.accent}
-                icon="bag-check"
+            {!delivery && ['pending', 'cooking'].includes(activeOrder.status) && (
+              <KitchenLink order={activeOrder} onClose={onClose} />
+            )}
+            {delivery && (
+              <DeliverySlider
+                waiting={delivery === 'waiting'}
                 onConfirm={() => activeOrder.balanceDue ? setEntry('deliver') : changeStatus('delivered')}
-                accessibilityLabel="Slide right to mark order delivered"
               />
             )}
 
@@ -280,7 +280,7 @@ export const OrderDetailModal = ({
           ) : null}
         </View>
 
-        {currentUser?.role !== 'staff' && !!activeOrder.pendingQty && activeOrder.status === 'cooking' && (
+        {hasFullWorkspace(currentUser?.role) && !!activeOrder.pendingQty && activeOrder.status === 'cooking' && (
           <Text style={styles.sectionTitle}>Start {activeOrder.pendingQty} remaining in Kitchen</Text>
         )}
 
@@ -325,8 +325,8 @@ export const OrderDetailModal = ({
         </View>
 
         <Bill subtotal={activeOrder.subtotal ?? activeOrder.total} discount={activeOrder.discount}
-          order={activeOrder} open={setEntry} manager={['admin', 'manager'].includes(currentUser?.role)} />
-        {visible && entry && <OrderPaymentSheet kind={entry} order={activeOrder}
+          order={activeOrder} open={readOnly ? undefined : setEntry} manager={['admin', 'manager'].includes(currentUser?.role)} />
+        {!readOnly && visible && entry && <OrderPaymentSheet kind={entry} order={activeOrder}
           close={() => setEntry(null)} onDelivered={onClose} />}
 
         {activeOrder.durationMinutes ? (
@@ -338,7 +338,7 @@ export const OrderDetailModal = ({
           </View>
         ) : null}
 
-        {currentUser?.role !== 'staff' && <ActivityTable title="Order activity" rows={activity} />}
+        {hasFullWorkspace(currentUser?.role) && <ActivityTable title="Order activity" rows={activity} />}
 
         {(['pending', 'cooking', 'ready'].includes(activeOrder.status) || revertTarget) && (
           <View style={styles.bottomSecondaryRow}>

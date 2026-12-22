@@ -1,3 +1,4 @@
+import { hasFullWorkspace } from '../staffAccess';
 import { ShopSelector } from '../components/ChillerControls';
 import { inShop, orderShopName, matchesOrderReference, orderReference } from '../productionBoard';
 import { PaymentLabel } from '../components/Billing';
@@ -27,11 +28,13 @@ import { OrderDetailModal } from '../components/OrderDetailModal';
 
 export const HistoryScreen = ({ embedded = false }) => {
   const [scope, setScope] = useState('all');
-  const { orders, customers } = useApp();
+  const { orders, customers, currentUser } = useApp();
+  const showCustomers = hasFullWorkspace(currentUser?.role);
   const blurTargetRef = useScreenBlurTarget(!embedded);
   const TargetWrap = embedded ? View : BlurTargetView;
   const targetWrapProps = embedded ? {} : { ref: blurTargetRef };
-  const [activeSegment, setActiveSegment] = useState('orders'); // 'orders' | 'customers'
+  const [segment, setActiveSegment] = useState('orders');
+  const activeSegment = showCustomers ? segment : 'orders'; // 'orders' | 'customers'
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [statusSubFilter, setStatusSubFilter] = useState('all'); // 'all', 'delivered', 'cancelled'
@@ -140,9 +143,8 @@ export const HistoryScreen = ({ embedded = false }) => {
 
       <TargetWrap {...targetWrapProps} style={{ flex: 1 }}>
 
-      {activeSegment === 'orders' && <ShopSelector includeAll value={scope} onChange={setScope} />}
       {/* Segmented Controller */}
-      <View style={styles.segmentContainer}>
+      {showCustomers && <View style={styles.segmentContainer}>
         <TouchableOpacity
           style={[styles.segmentBtn, activeSegment === 'orders' && styles.segmentBtnActive]}
           onPress={() => setActiveSegment('orders')}
@@ -176,7 +178,7 @@ export const HistoryScreen = ({ embedded = false }) => {
             Customers ({customers.length})
           </Text>
         </TouchableOpacity>
-      </View>
+      </View>}
 
       {/* Search Input */}
       <View style={styles.searchSection}>
@@ -200,6 +202,8 @@ export const HistoryScreen = ({ embedded = false }) => {
           )}
         </View>
       </View>
+
+      {activeSegment === 'orders' && <ShopSelector includeAll value={scope} onChange={setScope} />}
 
       {/* ORDERS ARCHIVE TAB: SEPARATED BY DATE */}
       {activeSegment === 'orders' ? (

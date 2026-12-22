@@ -136,6 +136,6 @@ def visible_orders(database, user):
     query = {}
     projection = {"companyId": 0, "submission": 0}
     if user["role"] == "staff":
-        query["status"] = {"$in": ["pending", "preparing", "cooking", "ready"]}
+        query["status"] = {"$in": ["pending", "preparing", "cooking", "ready", "delivered", "cancelled"]}
         projection["history"] = 0
     return database.orders.find(query, projection).sort("createdAt", -1)

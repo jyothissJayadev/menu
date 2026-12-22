@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS } from '../theme/colors';
 import { useApp } from '../context/AppContext';
@@ -10,7 +11,65 @@ const names = { all: 'All', main: 'Main', new: 'New' };
 
 export function ActiveShopSelector() {
   const { shop, changeShop, savingShop } = useApp();
-  return <ShopSelector value={shop} onChange={changeShop} disabled={savingShop} />;
+  const [open, setOpen] = useState(false);
+
+  const handleSelect = (id) => {
+    setOpen(false);
+    changeShop(id);
+  };
+
+  return (
+    <View style={s.dropdownWrap}>
+      <Pressable
+        disabled={savingShop}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open, disabled: savingShop }}
+        accessibilityLabel={`Active shop, ${names[shop] || shop}`}
+        onPress={() => setOpen((prev) => !prev)}
+        style={[s.dropdownTrigger, open && s.dropdownTriggerOpen, savingShop && s.dim]}
+      >
+        <View style={s.dropdownLeft}>
+          <Ionicons name="storefront-outline" size={18} color={COLORS.primaryDark} />
+          <Text style={s.dropdownValue}>{names[shop] || shop}</Text>
+        </View>
+        {savingShop ? (
+          <ActivityIndicator size="small" color={COLORS.primary} />
+        ) : (
+          <Ionicons
+            name={open ? 'chevron-up' : 'chevron-down'}
+            size={18}
+            color={COLORS.primaryDark}
+          />
+        )}
+      </Pressable>
+
+      {open && (
+        <View style={s.dropdownMenu}>
+          {['main', 'new'].map((id, index) => {
+            const selected = shop === id;
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="menuitem"
+                accessibilityState={{ selected }}
+                onPress={() => handleSelect(id)}
+                style={[
+                  s.dropdownOption,
+                  index > 0 && s.dropdownOptionBorder,
+                  selected && s.dropdownOptionActive,
+                ]}
+              >
+                <Text style={[s.dropdownOptionText, selected && s.dropdownOptionTextActive]}>
+                  {names[id]}
+                </Text>
+                {selected && <Ionicons name="checkmark" size={18} color={COLORS.primary} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
 }
 
 export function ShopSelector({ value, onChange, counts, children, includeAll = false, disabled = false }) {
@@ -124,4 +183,59 @@ const s = StyleSheet.create({
   title: { color: COLORS.primaryDark, fontSize: 20, fontWeight: '700' },
   step: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EDF0F4' },
   note: { color: COLORS.textSecondary, fontSize: 12, lineHeight: 18 },
+  dropdownWrap: { paddingHorizontal: 16, gap: 6 },
+  dropdownTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 46,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  dropdownTriggerOpen: {
+    borderColor: COLORS.primary,
+  },
+  dropdownLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dropdownValue: {
+    color: COLORS.primaryDark,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  dropdownMenu: {
+    borderRadius: 14,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    overflow: 'hidden',
+  },
+  dropdownOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 44,
+    paddingHorizontal: 14,
+  },
+  dropdownOptionBorder: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.borderLight,
+  },
+  dropdownOptionActive: {
+    backgroundColor: COLORS.primarySoft,
+  },
+  dropdownOptionText: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  dropdownOptionTextActive: {
+    color: COLORS.primary,
+    fontWeight: '700',
+  },
 });

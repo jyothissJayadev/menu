@@ -1,3 +1,4 @@
+import { deliveryControl } from '../staffAccess';
 import { PaymentLabel, OrderPaymentSheet } from './Billing';
 import { orderShopName, orderReference, immediateToday, pickupAt, remaining } from '../productionBoard';
 import { KitchenLink } from './KitchenLink';
@@ -9,7 +10,7 @@ import { COLORS, FONTS, SHADOWS, TYPE } from '../theme/colors';
 import { StatusBadge } from './StatusBadge';
 import { useApp } from '../context/AppContext';
 import { PressableScale } from './PressableScale';
-import { SlideToConfirm } from './SlideToConfirm';
+import { DeliverySlider } from './DeliverySlider';
 
 /**
  * High-contrast solid elevated OrderCard (no BlurView inside scrolling rows
@@ -17,10 +18,11 @@ import { SlideToConfirm } from './SlideToConfirm';
  */
 export const OrderCard = ({ order, overdue, onPress }) => {
   const [collecting, setCollecting] = React.useState(false);
-  const { updateOrderStatus, lastSync } = useApp();
+  const { updateOrderStatus, lastSync, currentUser } = useApp();
 
   const pickup = pickupAt(order);
   const minutes = immediateToday(order, lastSync) ? 0 : (pickup - lastSync) / 60000;
+  const delivery = deliveryControl(currentUser?.role, order.status);
   const isReady = order.status === 'ready';
 
   return (
@@ -111,25 +113,23 @@ export const OrderCard = ({ order, overdue, onPress }) => {
 
       {collecting && <OrderPaymentSheet kind="deliver" order={order} close={() => setCollecting(false)} />}
       {/* Card Footer */}
-      <View style={[styles.cardFooter, isReady && styles.cardFooterReady]}>
+      <View style={[styles.cardFooter, isReady && styles.cardFooterReady,
+        delivery && currentUser?.role === 'staff' && { flexDirection: 'column', alignItems: 'stretch' }]}>
         <View style={styles.totalBlock}>
           <Text style={styles.totalValue}>₹{order.total}</Text>
           <PaymentLabel order={order} />
         </View>
 
-        <View style={styles.actionArea}>
-          {['pending', 'cooking'].includes(order.status) && (
+        <View style={[styles.actionArea, delivery && currentUser?.role === 'staff' && { flex: 0 }]}>
+          {!delivery && ['pending', 'cooking'].includes(order.status) && (
             <KitchenLink order={order} />
           )}
 
-          {order.status === 'ready' && (
-            <SlideToConfirm
+          {delivery && (
+            <DeliverySlider
               compact
-              label="Slide to Deliver"
-              color={COLORS.accent}
-              icon="bag-check"
+              waiting={delivery === 'waiting'}
               onConfirm={() => order.balanceDue ? setCollecting(true) : updateOrderStatus(order._id, 'delivered')}
-              accessibilityLabel="Slide right to mark order delivered"
             />
           )}
 

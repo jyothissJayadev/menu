@@ -1,3 +1,4 @@
+import { canViewOrderHistory } from '../staffAccess';
 import { inShop, isActiveOrder } from '../productionBoard';
 // src/screens/OrdersHubScreen.jsx
 import React, { useEffect, useState } from 'react';
@@ -31,12 +32,12 @@ const OUTER_SEGMENT_RADIUS = concentricRadius(INNER_SEGMENT_RADIUS, SEGMENT_PADD
 
 export const OrdersHubScreen = ({ route, navigation }) => {
   const { orders, orderShop, currentUser } = useApp();
-  const staffOnly = currentUser?.role === 'staff';
+  const historyBlocked = !canViewOrderHistory(currentUser?.role);
   const activeOrderCount = orders.filter(order => isActiveOrder(order) && inShop(order, orderShop)).length;
   const { reducedMotion } = useAccessibilityPrefs();
   const blurTargetRef = useScreenBlurTarget();
   const [section, setActiveSection] = useState('orders');
-  const activeSection = staffOnly || route.params?.orderId ? 'orders' : section;
+  const activeSection = historyBlocked || route.params?.orderId ? 'orders' : section;
   useEffect(() => {
     if (!navigation?.addListener) return undefined;
     const reset = () => setActiveSection('orders');
@@ -93,7 +94,7 @@ export const OrdersHubScreen = ({ route, navigation }) => {
       <Header />
 
       {/* Floating Liquid Glass Segmented Switcher */}
-      {!staffOnly && <View style={styles.segmentWrap}>
+      {!historyBlocked && <View style={styles.segmentWrap}>
         <LiquidGlassSurface
           radius={OUTER_SEGMENT_RADIUS}
           intensity={64}

@@ -60,14 +60,37 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(self.advance(batch, "pending", 1).status_code, 409)
         self.assertEqual(self.advance(cooking, "cooking", qty).json()["available"], qty)
 
+    def test_staff_can_deliver_ready_orders_only(self):
+        self.stock(2)
+        self.user["role"] = "staff"
+        waiting = self.create(useStock=False).json()
+        self.assertEqual(self.status(waiting, "delivered").status_code, 409)
+        paid = self.create(payment=dict(id="advance", type="payment", method="cash", amount=200)).json()
+        self.assertEqual(paid["status"], "ready")
+        url = "/api/orders/" + paid["_id"] + "/status"
+        self.assertEqual(self.client.patch(url, json={"status": "delivered"}).json()["status"], "delivered")
+        due = self.create().json()
+        self.assertEqual(due["status"], "ready")
+        url = "/api/orders/" + due["_id"]
+        self.assertEqual(self.client.patch(url + "/status", json={"status": "delivered"}).status_code, 409)
+        result = self.client.post(url + "/payments", json=dict(
+            id="collect", type="payment", method="cash", amount=200, revision=due["revision"], deliver=True))
+        self.assertEqual(result.json()["status"], "delivered")
+        self.assertEqual(result.json()["balanceDue"], 0)
+
     def test_regular_staff_access(self):
         self.stock(2)
         old = self.create(1, "direct").json()
+        cancelled = self.create(1, useStock=False).json()
+        self.assertEqual(self.status(cancelled, "cancelled").status_code, 200)
         active = self.create(1, useStock=False).json()
         pending = next(b for b in self.board()["batches"] if b["pending"])
         self.user["role"] = "staff"
         board = self.board()
-        self.assertEqual([o["_id"] for o in board["orders"]], [active["_id"]])
+        self.assertCountEqual([o["_id"] for o in board["orders"]], [active["_id"], old["_id"], cancelled["_id"]])
+        self.assertTrue(all("history" not in order for order in board["orders"]))
+        self.assertEqual(self.status(cancelled, "pending").status_code, 403)
+        self.assertEqual(self.client.post("/api/orders/" + old["_id"] + "/payments", json={}).status_code, 403)
         self.assertEqual(len(board["batches"]), 1)
         self.assertEqual(board["batches"][0]["available"], 1)
         self.assertFalse(board["batches"][0]["history"])
@@ -80,6 +103,33 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/menu/items", json={}).status_code, 403)
         self.assertEqual(self.client.post("/api/users", json={}).status_code, 403)
         self.assertEqual(self.create(1, "direct").status_code, 201)
+
+    def test_staff_chiller_and_order_responses_hide_production_details(self):
+        from bson import ObjectId
+        self.db.items.update_many({}, {"$set": {"categoryId": ObjectId(), "referenceImageUrls": ["private"]}})
+        self.stock(2)
+        self.client.post("/api/kitchen", json=dict(self.line, purpose="display", requestId="display"))
+        self.assertEqual(self.client.get("/api/menu/staff").json()["allItems"][0]["variants"][0]["bakingStock"], 1)
+        self.user["role"] = "staff"
+        item = self.client.get("/api/menu/staff").json()["allItems"][0]
+        self.assertNotIn("referenceImageUrls", item)
+        self.assertEqual(item["variants"][0]["bakingStock"], 0)
+        self.assertEqual(item["variants"][0]["stock"], 2)
+        for method, url in [("put", "/api/menu/items/x"), ("delete", "/api/menu/items/x"),
+                            ("patch", "/api/menu/categories/reorder")]:
+            self.assertEqual(self.client.request(method, url, json={}).status_code, 403)
+        batch, = self.board()["batches"]
+        url = "/api/kitchen/" + batch["_id"] + "/corrections"
+        data = dict(revision=batch["revision"], stage="available", qty=1, reason="Damaged")
+        self.assertEqual(self.client.patch(url, json=dict(data, action="revert")).status_code, 403)
+        card = self.client.patch(url, json=dict(data, action="remove")).json()
+        self.assertEqual(card["available"], 1)
+        self.assertEqual(card["history"], [])
+        self.assertNotIn("sold", card)
+        sale = self.create(1, "direct", requestId="staff-sale")
+        self.assertEqual(sale.status_code, 201)
+        self.assertNotIn("history", sale.json())
+        self.assertNotIn("submission", sale.json())
 
     def test_cancel_display_request(self):
         def cancel(b, stage, qty, reason="Duplicate"):

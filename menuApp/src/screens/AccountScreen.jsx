@@ -210,8 +210,8 @@ export const AccountScreen = () => {
                 </View>
               </View>
 
-              <View style={{ gap: 4, paddingVertical: 8 }}>
-                <Text style={[styles.detailLabel, { paddingHorizontal: 14 }]}>Active shop</Text>
+              <View style={{ gap: 6, paddingVertical: 8 }}>
+                <Text style={[styles.detailLabel, { paddingHorizontal: 18 }]}>Active shop</Text>
                 <ActiveShopSelector />
               </View>
 

@@ -85,6 +85,12 @@ def validate_pickup(mode, values):
 FINISH_BEFORE_PICKUP = 30
 
 
+def order_response(order, user, status=200):
+    if user and user["role"] == "staff":
+        order = {k: v for k, v in order.items() if k not in ("history", "submission")}
+    return response(order, status)
+
+
 def save_order(body, database, staff=False):
     if not isinstance(body.get("items"), list) or not body["items"]:
         fail(400, "No items provided in order")
@@ -100,7 +106,7 @@ def save_order(body, database, staff=False):
         projection = None if staff else {"history": 0, "submission": 0, "payments": 0, "discount.reason": 0}
         duplicate = database.orders.find_one({"submission": submission}, projection)
         if duplicate:
-            return response(duplicate, 201)
+            return order_response(duplicate, staff, 201)
     if not staff and not shop_status(database)["isOpen"]:
         fail(409, "Lavino is currently paused for online orders.")
     items = snapshot_items(database, body["items"], allow_unavailable=staff, allow_custom=bool(staff))
@@ -155,7 +161,7 @@ def save_order(body, database, staff=False):
         saved.pop("payments", None)
         saved.pop("history", None)
         saved.pop("submission", None)
-    return response(saved, 201)
+    return order_response(saved, staff, 201)
 
 
 def list_orders(database=Depends(db), user=Depends(staff_account)):
@@ -173,12 +179,12 @@ def get_order(orderId: str, database=Depends(db)):
 
 def check_order_access(order, user):
     if user and user.get("role") == "staff" and order["status"] in ("delivered", "cancelled"):
-        fail(403, "Order history is restricted.")
+        fail(403, "Staff can view completed and cancelled orders but cannot change them.")
 
 
 def update_order(orderId: str, body=Depends(read_body), database=Depends(db), user=Depends(staff_account)):
     if isinstance(user, dict):
-        return response(atomic(database, lambda: edit(orderId, body, database, user)))
+        return order_response(atomic(database, lambda: edit(orderId, body, database, user)), user)
     return edit(orderId, body, database, None)
 
 
@@ -315,7 +321,7 @@ def order_status(orderId: str, body=Depends(read_body), database=Depends(db), us
         return reconcile(database, order, user, "Status changed", target,
                          use_stock=not order.get("notes", "").strip(),
                          reason=order.get("cancelReason"))
-    return response(atomic(database, change))
+    return order_response(atomic(database, change), user)
 
 
 def payment(orderId: str, body=Depends(read_body), database=Depends(db), user=Depends(staff_account)):
@@ -338,4 +344,4 @@ def payment(orderId: str, body=Depends(read_body), database=Depends(db), user=De
         if archived_at and order["status"] in ("delivered", "cancelled"):
             order["updatedAt"] = archived_at
         return result
-    return response(atomic(database, change))
+    return order_response(atomic(database, change), user)

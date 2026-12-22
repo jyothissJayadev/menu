@@ -17,7 +17,7 @@ from .models.database import database, ensure_indexes, new_client, verify_single
 from .models.staff import initialize_staff
 from .routes import auth, health, kitchen, menu, orders, shop, uploads, users
 from .services.security import secret
-from .services.production import import_orders
+from .services.production import import_orders, release_orphaned_reservations
 from .services.storage import UPLOADS
 
 
@@ -46,6 +46,7 @@ async def lifespan(app):
             verify_single_shop(app.state.db)
             ensure_indexes(app.state.db)
             import_orders(app.state.db)
+            release_orphaned_reservations(app.state.db)
             initialize_staff(app.state.db)
         except PyMongoError:
             log.exception("Could not initialize MongoDB")

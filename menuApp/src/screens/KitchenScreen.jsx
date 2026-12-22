@@ -1,3 +1,4 @@
+import { hasFullWorkspace } from '../staffAccess';
 import { ChillerControls } from '../components/ChillerControls';
 import { ActivityTable } from '../components/ActivityTable';
 import { SlideToConfirm } from '../components/SlideToConfirm';
@@ -110,7 +111,7 @@ function Quantity({ max, qty, change }) {
   );
 }
 
-function BakingCard({ row, uri, now, busy, submit, open, cancel, focused }) {
+function BakingCard({ row, uri, now, busy, submit, open, focused }) {
   const [qty, setQty] = useState(row.qty);
   const starting = row.stage === 'pending';
   const hasCancelledOrder = Boolean(row.batch.cancelledOrderNo);
@@ -136,15 +137,7 @@ function BakingCard({ row, uri, now, busy, submit, open, cancel, focused }) {
         </View>
         <Ionicons name="chevron-forward" size={18} color={COLORS.textLight} />
       </Pressable>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Quantity max={row.qty} qty={qty} change={setQty} />
-        {!row.batch.orderId && (
-          <Pressable disabled={busy} accessibilityRole="button" hitSlop={6}
-            onPress={() => cancel(qty)} style={{ paddingVertical: 10 }}>
-            <Text style={{ color: COLORS.danger, fontWeight: '600' }}>Cancel request</Text>
-          </Pressable>
-        )}
-      </View>
+      <Quantity max={row.qty} qty={qty} change={setQty} />
       <SlideToConfirm
         compact disabled={busy}
         label={starting ? 'Slide to Start' : 'Slide to Mark Ready'}
@@ -285,7 +278,7 @@ function BatchDetails({ row, staffOnly, cancelQty, busy, submit, close, viewOrde
               disabled={busy}
               onPress={() => {
                 Keyboard.dismiss();
-                if (action === 'cancel') close();
+                if (cancelQty) close();
                 else setAction('');
               }}
               haptic="selection"
@@ -314,6 +307,21 @@ function BatchDetails({ row, staffOnly, cancelQty, busy, submit, close, viewOrde
       )}
       {!action && !!error && <Text style={s.requestModalError}>{error}</Text>}
       {!staffOnly && !action && <ActivityTable title="Cake activity" rows={kitchenActivity(batch)} showQty />}
+      {!staffOnly && !action && !batch.orderId && ['pending', 'cooking'].includes(stage) && (
+        <PressableScale
+          style={[s.bottomCancelBtn, busy && { opacity: 0.5 }]}
+          disabled={busy}
+          haptic="light"
+          onPress={() => {
+            setQty(row.qty);
+            setAction('cancel');
+          }}
+          accessibilityLabel="Cancel request"
+        >
+          <Ionicons name="close-circle-outline" size={16} color={COLORS.danger} />
+          <Text style={s.bottomCancelBtnText}>Cancel request</Text>
+        </PressableScale>
+      )}
     </ScrollView>
   );
 }
@@ -358,7 +366,7 @@ export const KitchenScreen = ({ route, navigation }) => {
   const { reducedMotion } = useAccessibilityPrefs();
   const blurTargetRef = useScreenBlurTarget();
   const insets = useSafeAreaInsets();
-  const staffOnly = currentUser?.role === 'staff';
+  const staffOnly = !hasFullWorkspace(currentUser?.role);
   const [shop, setShop] = useState(activeShop);
   const [previousShop, setPreviousShop] = useState(activeShop);
   if (activeShop !== previousShop) {
@@ -385,7 +393,10 @@ export const KitchenScreen = ({ route, navigation }) => {
   const [focusId, setFocusId] = useState(null);
   const [filter, setFilter] = useState('All');
   const [expanded, setExpanded] = useState({});
-  const board = useMemo(() => productionBoard(batches, orders), [batches, orders]);
+  const board = useMemo(() => {
+    const data = productionBoard(batches, orders);
+    return staffOnly ? { live: data.live, baking: [], history: [] } : data;
+  }, [batches, orders, staffOnly]);
   const requestedId = staffOnly ? null : route?.params?.orderId;
   const [lastRequest, setLastRequest] = useState(null);
   if (requestedId !== lastRequest) {
@@ -850,7 +861,6 @@ export const KitchenScreen = ({ route, navigation }) => {
                 }
                 return <BakingCard key={item.id + item.batch.revision} row={item}
                   focused={!!focusId} now={lastSync} busy={busy} submit={submit}
-                  cancel={cancelQty => open({ ...item, cancelQty })}
                   uri={getBatchImageUri(item.batch)} open={() => open(item)} />;
               }}
               ListEmptyComponent={<Text style={s.empty}>{loading ? 'Loading kitchen…' :
@@ -1463,6 +1473,24 @@ const s = StyleSheet.create({
   },
   requestModalError: {
     ...TYPE.footnote,
+    color: COLORS.danger,
+  },
+  bottomCancelBtn: {
+    minHeight: 44,
+    borderRadius: 22,
+    backgroundColor: COLORS.dangerLight,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    marginTop: 6,
+  },
+  bottomCancelBtnText: {
+    ...TYPE.subhead,
+    fontWeight: '700',
     color: COLORS.danger,
   },
   modalTitle: {

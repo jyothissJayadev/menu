@@ -1,3 +1,4 @@
+import { hasFullWorkspace } from '../staffAccess';
 // src/navigation/AppNavigator.jsx
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -38,7 +39,7 @@ const TAB_META = {
   Account: { label: 'Account', activeIcon: 'person-circle', icon: 'person-circle-outline' },
 };
 
-const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
+const FloatingLiquidTabBar = ({ state, navigation, pendingCount, fullWorkspace }) => {
   const insets = useSafeAreaInsets();
   const { reducedMotion } = useAccessibilityPrefs();
   const keyboardVisible = useKeyboardVisible();
@@ -124,7 +125,9 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
 
           {state.routes.map((route, index) => {
             const isFocused = state.index === index;
-            const meta = TAB_META[route.name] || {
+            const meta = route.name === 'Kitchen' && !fullWorkspace
+              ? { label: 'Chiller', activeIcon: 'snow', icon: 'snow-outline' }
+              : TAB_META[route.name] || {
               label: route.name,
               activeIcon: 'ellipse',
               icon: 'ellipse-outline',
@@ -204,13 +207,14 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
 
 export const AppNavigator = () => {
   const { stats, currentUser } = useApp();
+  const fullWorkspace = hasFullWorkspace(currentUser?.role);
 
   return (
     <BlurTargetProvider>
       <NavigationContainer>
         <Tab.Navigator
           tabBar={(props) => (
-            <FloatingLiquidTabBar {...props} pendingCount={stats.activeOrderCount} />
+            <FloatingLiquidTabBar {...props} fullWorkspace={fullWorkspace} pendingCount={stats.activeOrderCount} />
           )}
           screenOptions={{
             headerShown: false,
@@ -219,7 +223,7 @@ export const AppNavigator = () => {
         >
           <Tab.Screen name="Orders" component={OrdersHubScreen} />
           <Tab.Screen name="Kitchen" component={KitchenScreen} />
-          {currentUser?.role !== 'staff' && <Tab.Screen name="Edit" component={EditScreen} />}
+          {fullWorkspace && <Tab.Screen name="Edit" component={EditScreen} />}
           <Tab.Screen name="Account" component={AccountScreen} />
         </Tab.Navigator>
       </NavigationContainer>

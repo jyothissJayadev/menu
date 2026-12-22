@@ -113,7 +113,7 @@ export function StaffSignInScreen({ onSignIn }) {
               <View style={styles.formSection}>
                 <Text style={styles.heading}>Welcome back</Text>
                 <Text style={styles.subheading}>
-                  Sign in with your staff account to manage orders and menu.
+                  Sign in with your staff account.
                 </Text>
 
                 <View style={styles.fieldGroup}>

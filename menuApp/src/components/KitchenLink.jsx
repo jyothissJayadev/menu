@@ -1,3 +1,4 @@
+import { hasFullWorkspace } from '../staffAccess';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -9,7 +10,7 @@ import { COLORS, TYPE } from '../theme/colors';
 export function KitchenLink({ order, onClose }) {
   const navigation = useNavigation();
   const { batches, currentUser } = useApp();
-  if (currentUser?.role === 'staff') return null;
+  if (!hasFullWorkspace(currentUser?.role)) return null;
   const total = (order.items || []).reduce((n, line) => n + (line.qty || 0), 0);
   const ready =
     order.readyQty ??

@@ -397,8 +397,13 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
         <View style={styles.sheetSection}>
           <Text style={styles.sheetSectionLabel}>Payment status</Text>
           <View style={styles.sheetChipsGrid}>
-            {['All', 'Unpaid', 'Partial', 'Paid', 'Refund'].map(label => {
-              const key = label.toLowerCase();
+            {[
+              { key: 'all', label: 'All' },
+              { key: 'unpaid', label: 'Unpaid' },
+              { key: 'partial', label: 'Advance' },
+              { key: 'paid', label: 'Paid' },
+              { key: 'refund', label: 'Refund' },
+            ].map(({ key, label }) => {
               const selected = draftPayment === key;
               return <PressableScale key={key} onPress={() => setDraftPayment(key)}
                 style={[styles.sheetChip, selected && styles.sheetChipActive]}>

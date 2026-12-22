@@ -342,3 +342,47 @@ def import_orders(db):
                     batches.append(b)
             return save(order, batches, user, "Imported", items=order["items"])
         atomic(db, migrate)
+
+
+def release_orphaned_reservations(db):
+    """Release reserved cakes whose order document was deleted directly from the database."""
+    def cleanup():
+        candidates = list(db.kitchen.find({"reserved": {"$ne": {}}}))
+        if not candidates:
+            return {"released": 0}, []
+        ref_ids = {
+            ObjectId(oid_str)
+            for b in candidates
+            for oid_str, qty in (b.get("reserved") or {}).items()
+            if qty and ObjectId.is_valid(oid_str)
+        }
+        existing_ids = {
+            str(doc["_id"])
+            for doc in db.orders.find({"_id": {"$in": list(ref_ids)}}, {"_id": 1})
+        } if ref_ids else set()
+        system_user = {"name": "Order cleanup", "id": "system"}
+        changed = []
+        released = 0
+        for b in candidates:
+            dirty = False
+            for oid_str, qty in list((b.get("reserved") or {}).items()):
+                if not qty or oid_str in existing_ids:
+                    continue
+                order_oid = ObjectId(oid_str) if ObjectId.is_valid(oid_str) else oid_str
+                order_ref = {
+                    "_id": order_oid,
+                    "orderNo": b.get("orderNumbers", {}).get(oid_str) or b.get("orderNo") or oid_str,
+                }
+                move(b, "reserved", "available", qty, system_user, order_ref, reason="Order deleted")
+                b.get("orderNumbers", {}).pop(oid_str, None)
+                if str(b.get("orderId")) == oid_str:
+                    b["orderId"] = None
+                    b["orderNo"] = None
+                    b.pop("pickup", None)
+                released += qty
+                dirty = True
+            if dirty:
+                changed.append(("kitchen", b))
+        return {"released": released}, changed
+
+    return atomic(db, cleanup)
