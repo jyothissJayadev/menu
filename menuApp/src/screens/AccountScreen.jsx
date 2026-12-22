@@ -997,7 +997,7 @@ function AddStaff({ onClose, onCreated }) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('chef');
+  const [role, setRole] = useState('staff');
   const [photo, setPhoto] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1107,8 +1107,8 @@ function AddStaff({ onClose, onCreated }) {
               onChangeText={setPassword}
             />
             <Text style={styles.fieldLabel}>Role</Text>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {['chef', 'manager', 'admin'].map((option) => (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {['staff', 'chef', 'manager', 'admin'].map((option) => (
                 <TouchableOpacity
                   key={option}
                   disabled={busy}

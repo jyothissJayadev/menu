@@ -178,7 +178,7 @@ export const OrderDetailModal = ({
   });
 
   const orderLabel = orderReference(activeOrder);
-  const hasPrimaryFooter = ['pending', 'cooking', 'ready', 'delivered'].includes(activeOrder.status);
+  const hasPrimaryFooter = currentUser?.role === 'staff' ? activeOrder.status === 'ready' : ['pending', 'cooking', 'ready', 'delivered'].includes(activeOrder.status);
 
   return (
     <LiquidFilterSheet
@@ -280,7 +280,7 @@ export const OrderDetailModal = ({
           ) : null}
         </View>
 
-        {!!activeOrder.pendingQty && activeOrder.status === 'cooking' && (
+        {currentUser?.role !== 'staff' && !!activeOrder.pendingQty && activeOrder.status === 'cooking' && (
           <Text style={styles.sectionTitle}>Start {activeOrder.pendingQty} remaining in Kitchen</Text>
         )}
 
@@ -338,7 +338,7 @@ export const OrderDetailModal = ({
           </View>
         ) : null}
 
-        <ActivityTable title="Order activity" rows={activity} />
+        {currentUser?.role !== 'staff' && <ActivityTable title="Order activity" rows={activity} />}
 
         {(['pending', 'cooking', 'ready'].includes(activeOrder.status) || revertTarget) && (
           <View style={styles.bottomSecondaryRow}>

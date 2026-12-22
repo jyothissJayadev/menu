@@ -9,7 +9,7 @@ from pymongo import MongoClient
 
 from app.middleware.auth import staff_account
 from app.models.database import ensure_indexes
-from app.routes import kitchen, orders
+from app.routes import kitchen, orders, menu, users
 from app.services.production import import_orders
 
 
@@ -25,6 +25,8 @@ class KitchenTests(unittest.TestCase):
         app.state.db = self.db
         app.include_router(orders.router)
         app.include_router(kitchen.router)
+        app.include_router(menu.router)
+        app.include_router(users.router)
         self.user = {"id": "1", "name": "Chef", "role": "chef"}
         app.dependency_overrides[staff_account] = lambda: self.user
         self.client = TestClient(app)
@@ -57,6 +59,27 @@ class KitchenTests(unittest.TestCase):
         cooking = self.advance(batch, "pending", qty).json()
         self.assertEqual(self.advance(batch, "pending", 1).status_code, 409)
         self.assertEqual(self.advance(cooking, "cooking", qty).json()["available"], qty)
+
+    def test_regular_staff_access(self):
+        self.stock(2)
+        old = self.create(1, "direct").json()
+        active = self.create(1, useStock=False).json()
+        pending = next(b for b in self.board()["batches"] if b["pending"])
+        self.user["role"] = "staff"
+        board = self.board()
+        self.assertEqual([o["_id"] for o in board["orders"]], [active["_id"]])
+        self.assertEqual(len(board["batches"]), 1)
+        self.assertEqual(board["batches"][0]["available"], 1)
+        self.assertFalse(board["batches"][0]["history"])
+        self.assertEqual(self.client.get("/api/orders").json(), board["orders"])
+        self.assertEqual(self.client.put("/api/orders/" + old["_id"], json={"notes":"edit"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/kitchen", json=self.line).status_code, 403)
+        self.assertEqual(self.advance(pending, "pending", 1).status_code, 403)
+        self.assertEqual(self.client.patch("/api/kitchen/" + pending["_id"] + "/corrections",
+                                           json={"action": "cancel"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/menu/items", json={}).status_code, 403)
+        self.assertEqual(self.client.post("/api/users", json={}).status_code, 403)
+        self.assertEqual(self.create(1, "direct").status_code, 201)
 
     def test_cancel_display_request(self):
         def cancel(b, stage, qty, reason="Duplicate"):

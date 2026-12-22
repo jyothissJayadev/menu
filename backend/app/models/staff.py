@@ -2,12 +2,14 @@ from uuid import uuid4
 
 
 ACCOUNT_ID = "lavino"
-ROLES = frozenset({"admin", "chef", "manager"})
+FULL_ACCESS = frozenset({"admin", "chef", "manager"})
+ROLES = FULL_ACCESS | {"staff"}
 PERMISSIONS = {
-    "menu": ROLES,
+    "making": FULL_ACCESS,
+    "menu": FULL_ACCESS,
     "orders": ROLES,
-    "shop": ROLES,
-    "uploads": ROLES,
+    "shop": FULL_ACCESS,
+    "uploads": FULL_ACCESS,
     "users.read": ROLES,
     "users.create": {"admin"},
 }

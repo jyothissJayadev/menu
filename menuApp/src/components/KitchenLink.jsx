@@ -8,7 +8,8 @@ import { COLORS, TYPE } from '../theme/colors';
 
 export function KitchenLink({ order, onClose }) {
   const navigation = useNavigation();
-  const { batches } = useApp();
+  const { batches, currentUser } = useApp();
+  if (currentUser?.role === 'staff') return null;
   const total = (order.items || []).reduce((n, line) => n + (line.qty || 0), 0);
   const ready =
     order.readyQty ??

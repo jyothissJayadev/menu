@@ -5,11 +5,12 @@ from ..common import response, fail
 from ..middleware.auth import require_permission
 from ..middleware.request_body import read_body
 from ..models.database import db
-from ..models.orders import snapshot_items, order_id
+from ..models.orders import snapshot_items, order_id, visible_orders
 from ..services.production import atomic, batch, checkpoint, event, key, move, reconcile, save
 
 router = APIRouter(prefix="/api/kitchen")
 staff = require_permission("orders")
+making = require_permission("making")
 
 
 @router.get("")
@@ -18,13 +19,24 @@ def board(since: int = -1, database=Depends(db), user=Depends(staff)):
         revision = checkpoint(database)
         if revision == since:
             return {"revision": revision}, []
-        orders = list(database.orders.find({}, {"companyId": 0, "submission": 0}).sort("createdAt", -1))
-        return {"revision": revision, "orders": orders, "batches": list(database.kitchen.find().sort("_id", -1))}, []
+        orders = list(visible_orders(database, user))
+        if user["role"] == "staff":
+            batches = []
+            for row in database.kitchen.find({"$or": [{"available": {"$gt": 0}}, {"reserved": {"$ne": {}}}]}).sort("_id", -1):
+                if not row["available"] and not row.get("reserved"):
+                    continue
+                card = {k: row[k] for k in ("_id", "name", "variant", "itemId", "revision", "createdAt", "available", "reserved")}
+                card.update(location=row.get("location", "main"), pending=0, cooking=0, history=[],
+                            orderNumbers={k: v for k, v in row.get("orderNumbers", {}).items() if k in row["reserved"]})
+                batches.append(card)
+        else:
+            batches = list(database.kitchen.find().sort("_id", -1))
+        return {"revision": revision, "orders": orders, "batches": batches}, []
     return response(atomic(database, read))
 
 
 @router.post("")
-def create(body=Depends(read_body), database=Depends(db), user=Depends(staff)):
+def create(body=Depends(read_body), database=Depends(db), user=Depends(making)):
     line = snapshot_items(database, [body], allow_unavailable=True)[0]
     qty = line["qty"]
     due = body.get("due")
@@ -73,7 +85,7 @@ def create(body=Depends(read_body), database=Depends(db), user=Depends(staff)):
 
 
 @router.patch("/{identifier}")
-def advance(identifier: str, body=Depends(read_body), database=Depends(db), user=Depends(staff)):
+def advance(identifier: str, body=Depends(read_body), database=Depends(db), user=Depends(making)):
     if body.get("action", "advance") != "advance":
         fail(400, "Use the correction endpoint for reversals and removals.")
     return change_batch(identifier, body, database, user)
@@ -81,6 +93,8 @@ def advance(identifier: str, body=Depends(read_body), database=Depends(db), user
 
 @router.patch("/{identifier}/corrections")
 def correct(identifier: str, body=Depends(read_body), database=Depends(db), user=Depends(staff)):
+    if user["role"] == "staff" and body.get("action") != "remove":
+        fail(403, "Kitchen preparation is restricted.")
     if body.get("action") not in ("remove", "revert", "cancel"):
         fail(400, "Choose a reversal, removal or cancellation.")
     return change_batch(identifier, body, database, user)

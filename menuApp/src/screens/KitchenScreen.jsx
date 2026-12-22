@@ -197,7 +197,7 @@ function historySummary(row) {
   return Object.entries(totals).map(([name, n]) => name + ' ×' + n).join(' · ');
 }
 
-function BatchDetails({ row, cancelQty, busy, submit, close, viewOrder, now, error }) {
+function BatchDetails({ row, staffOnly, cancelQty, busy, submit, close, viewOrder, now, error }) {
   const [action, setAction] = useState(cancelQty ? 'cancel' : '');
   const [reason, setReason] = useState('');
   const [qty, setQty] = useState(cancelQty || row.qty);
@@ -240,7 +240,7 @@ function BatchDetails({ row, cancelQty, busy, submit, close, viewOrder, now, err
               <Button active onPress={() => viewOrder(order)}>View Order</Button>
             </View>
           )}
-          {(live || stage === 'cooking') && (
+          {!staffOnly && (live || stage === 'cooking') && (
             <Button disabled={busy} onPress={() => setAction('revert')}>{revert}</Button>
           )}
           {stage === 'available' && <Button disabled={busy} onPress={() => setAction('remove')}>Remove from display</Button>}
@@ -313,7 +313,7 @@ function BatchDetails({ row, cancelQty, busy, submit, close, viewOrder, now, err
         </View>
       )}
       {!action && !!error && <Text style={s.requestModalError}>{error}</Text>}
-      {!action && <ActivityTable title="Cake activity" rows={kitchenActivity(batch)} showQty />}
+      {!staffOnly && !action && <ActivityTable title="Cake activity" rows={kitchenActivity(batch)} showQty />}
     </ScrollView>
   );
 }
@@ -353,11 +353,12 @@ function Button({ children, onPress, active, disabled, style }) {
 }
 
 export const KitchenScreen = ({ route, navigation }) => {
-  const { items, orders, batches, shop: activeShop, refreshBoard, loading, lastSync } = useApp();
+  const { currentUser, items, orders, batches, shop: activeShop, refreshBoard, loading, lastSync } = useApp();
   const { showToast } = useToast();
   const { reducedMotion } = useAccessibilityPrefs();
   const blurTargetRef = useScreenBlurTarget();
   const insets = useSafeAreaInsets();
+  const staffOnly = currentUser?.role === 'staff';
   const [shop, setShop] = useState(activeShop);
   const [previousShop, setPreviousShop] = useState(activeShop);
   if (activeShop !== previousShop) {
@@ -385,7 +386,7 @@ export const KitchenScreen = ({ route, navigation }) => {
   const [filter, setFilter] = useState('All');
   const [expanded, setExpanded] = useState({});
   const board = useMemo(() => productionBoard(batches, orders), [batches, orders]);
-  const requestedId = route?.params?.orderId;
+  const requestedId = staffOnly ? null : route?.params?.orderId;
   const [lastRequest, setLastRequest] = useState(null);
   if (requestedId !== lastRequest) {
     setLastRequest(requestedId);
@@ -402,7 +403,7 @@ export const KitchenScreen = ({ route, navigation }) => {
     if (requestedId) navigation?.setParams({ orderId: null });
   }, [requestedId, navigation]);
   const focusOrder = orders.find(o => o._id === focusId);
-  const stage = focusOrder?.status === 'ready' ? 'live' : selectedStage;
+  const stage = staffOnly || focusOrder?.status === 'ready' ? 'live' : selectedStage;
   if (focusOrder && !['ready', 'cooking', 'pending'].includes(focusOrder.status)) {
     setFocusId(null);
   }
@@ -575,7 +576,7 @@ export const KitchenScreen = ({ route, navigation }) => {
         <View pointerEvents="none" style={s.ambientBottom} />
 
       <Header />
-      {recent.length > 0 && !(stage === 'history' && filter === 'Cancelled') && (
+      {!staffOnly && recent.length > 0 && !(stage === 'history' && filter === 'Cancelled') && (
         <Pressable accessibilityRole="button" onPress={() => {
           switchTab('history');
           setFilter('Cancelled');
@@ -588,7 +589,7 @@ export const KitchenScreen = ({ route, navigation }) => {
       )}
 
       {/* Floating Liquid Glass Segmented Switcher (Baking / Live / History) */}
-      <View style={s.segmentWrap}>
+      {!staffOnly && <View style={s.segmentWrap}>
         <LiquidGlassSurface
           radius={OUTER_SEGMENT_RADIUS}
           intensity={64}
@@ -646,7 +647,7 @@ export const KitchenScreen = ({ route, navigation }) => {
             })}
           </View>
         </LiquidGlassSurface>
-      </View>
+      </View>}
 
       {/* Top Search, Filter & Request Controls (mirrors Orders bar) */}
       <View style={s.topControls}>
@@ -707,7 +708,7 @@ export const KitchenScreen = ({ route, navigation }) => {
             </LiquidGlassSurface>
           </PressableScale>
 
-          <PressableScale
+          {!staffOnly && <PressableScale
             style={[s.requestBtn, busy && { opacity: 0.6 }]}
             disabled={busy}
             onPress={() => { setForm(true); setError(''); }}
@@ -716,7 +717,7 @@ export const KitchenScreen = ({ route, navigation }) => {
           >
             <Ionicons name="add" size={19} color={COLORS.textWhite} />
             <Text style={s.requestBtnText}>Request</Text>
-          </PressableScale>
+          </PressableScale>}
         </View>
       </View>
 
@@ -860,11 +861,11 @@ export const KitchenScreen = ({ route, navigation }) => {
       </BlurTargetView>
 
       {/* Multi-Cake Display Stock Request Modal */}
-      <KitchenRequestModal
+      {!staffOnly && <KitchenRequestModal
         visible={form}
         onClose={() => { setForm(false); setError(''); }}
         onSubmitBatch={submitDisplayBatch}
-      />
+      />}
 
       {/* Liquid Glass Filter Sheet */}
       <LiquidFilterSheet
@@ -929,7 +930,7 @@ export const KitchenScreen = ({ route, navigation }) => {
               <Button onPress={close}>Close</Button>
             </View>
             {stale && <Text style={s.empty}>This batch changed. Close and reopen it to see the latest quantities.</Text>}
-            {activityModal && !stale && <BatchDetails cancelQty={activityModal.cancelQty} row={latestRow} now={lastSync} busy={busy} submit={submit}
+            {activityModal && !stale && <BatchDetails staffOnly={staffOnly} cancelQty={activityModal.cancelQty} row={latestRow} now={lastSync} busy={busy} submit={submit}
               close={close} error={error} viewOrder={order => {
                 close();
                 navigation.navigate('Orders', { orderId: order._id });

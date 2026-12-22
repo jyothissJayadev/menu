@@ -32,7 +32,7 @@ def create_user(body=Depends(read_body), database=Depends(db)):
     if not isinstance(phone, str) or not re.fullmatch(r"\+?[0-9]{7,15}", phone.strip()):
         fail(400, "Provide a phone number with 7 to 15 digits.")
     if not isinstance(role, str) or role not in ROLES:
-        fail(400, "Choose admin, chef or manager.")
+        fail(400, "Choose staff, admin, chef or manager.")
     if not isinstance(password, str) or len(password.strip()) < 8 or len(password.encode()) > 72:
         fail(400, "Use at least 8 characters and at most 72 UTF-8 bytes.")
     if photo is not None and (

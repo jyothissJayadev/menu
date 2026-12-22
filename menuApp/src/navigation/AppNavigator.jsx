@@ -203,7 +203,7 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount }) => {
 };
 
 export const AppNavigator = () => {
-  const { stats } = useApp();
+  const { stats, currentUser } = useApp();
 
   return (
     <BlurTargetProvider>
@@ -219,7 +219,7 @@ export const AppNavigator = () => {
         >
           <Tab.Screen name="Orders" component={OrdersHubScreen} />
           <Tab.Screen name="Kitchen" component={KitchenScreen} />
-          <Tab.Screen name="Edit" component={EditScreen} />
+          {currentUser?.role !== 'staff' && <Tab.Screen name="Edit" component={EditScreen} />}
           <Tab.Screen name="Account" component={AccountScreen} />
         </Tab.Navigator>
       </NavigationContainer>

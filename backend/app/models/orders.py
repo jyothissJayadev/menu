@@ -130,3 +130,12 @@ def snapshot_items(database, items, *, allow_unavailable=False, existing_items=N
             "price": price,
         })
     return result
+
+
+def visible_orders(database, user):
+    query = {}
+    projection = {"companyId": 0, "submission": 0}
+    if user["role"] == "staff":
+        query["status"] = {"$in": ["pending", "preparing", "cooking", "ready"]}
+        projection["history"] = 0
+    return database.orders.find(query, projection).sort("createdAt", -1)

@@ -42,7 +42,7 @@ class StaffTests(unittest.TestCase):
         path = "/api/users"
         self.assertEqual(client.post(path, json={}).status_code, 401)
         self.assertEqual(client.post(path, headers=headers, json={**login, "name": "Test", "role": "owner"}).status_code, 400)
-        for index, role in enumerate(("chef", "manager")):
+        for index, role in enumerate(("chef", "manager", "staff")):
             data = {**login, "phone": str(9000000000 + index), "name": "Test User",
                     "role": role, "photo": "/uploads/photo.jpg"}
             created = client.post(path, headers=headers, json=data)
@@ -69,5 +69,5 @@ class StaffTests(unittest.TestCase):
             self.assertEqual(client.get(path, headers=staff).status_code, 401)
             self.assertEqual(client.post("/api/auth/refresh", json=refresh).status_code, 401)
         result = client.get(path, headers=headers)
-        self.assertEqual(len(result.json()), 3)
+        self.assertEqual(len(result.json()), 4)
         self.assertNotIn("password", result.text)

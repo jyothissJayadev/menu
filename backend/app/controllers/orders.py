@@ -13,7 +13,7 @@ from ..services.billing import price, balance, record
 from ..common import fail, now, oid, response, text_value
 from ..middleware.request_body import read_body
 from ..models.database import db
-from ..models.orders import next_number, snapshot_items
+from ..models.orders import next_number, snapshot_items, visible_orders
 from ..models.shop import shop_status
 
 
@@ -158,9 +158,9 @@ def save_order(body, database, staff=False):
     return response(saved, 201)
 
 
-def list_orders(database=Depends(db)):
+def list_orders(database=Depends(db), user=Depends(staff_account)):
     checkpoint(database)
-    return response(list(database.orders.find({}, {"companyId": 0}).sort("createdAt", -1).limit(300)))
+    return response(list(visible_orders(database, user).limit(300)))
 
 
 def get_order(orderId: str, database=Depends(db)):
@@ -169,6 +169,11 @@ def get_order(orderId: str, database=Depends(db)):
     if not order:
         fail(404, "Order not found")
     return response(order)
+
+
+def check_order_access(order, user):
+    if user and user.get("role") == "staff" and order["status"] in ("delivered", "cancelled"):
+        fail(403, "Order history is restricted.")
 
 
 def update_order(orderId: str, body=Depends(read_body), database=Depends(db), user=Depends(staff_account)):
@@ -183,6 +188,7 @@ def edit(orderId, body, database, user):
     if not existing:
         fail(404, "Order not found")
 
+    check_order_access(existing, user)
     updates = {}
     if "name" in body or "customerName" in body:
         raw_name = body["name"] if "name" in body else body.get("customerName")
@@ -286,6 +292,7 @@ def order_status(orderId: str, body=Depends(read_body), database=Depends(db), us
         order = database.orders.find_one({"_id": oid(orderId)})
         if not order:
             fail(404, "Order not found")
+        check_order_access(order, user)
         status = order["status"] = aliases.get(order["status"], order["status"])
         if status == target:
             return order, []
@@ -316,6 +323,7 @@ def payment(orderId: str, body=Depends(read_body), database=Depends(db), user=De
         order = database.orders.find_one({"_id": oid(orderId)})
         if not order:
             fail(404, "Order not found")
+        check_order_access(order, user)
         if not record(order, body, user):
             return order, []
         if body.get("revision") != order.get("revision"):
