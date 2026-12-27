@@ -1,4 +1,3 @@
-import { ShopSelector } from '../components/ChillerControls';
 import { inShop, orderShopName, displayOrderNumber } from '../productionBoard';
 // src/screens/AnalyticsScreen.jsx
 import React, { useMemo, useState } from 'react';
@@ -120,21 +119,26 @@ function formatRupeesParts(amount) {
   };
 }
 
+function formatRupees(amount) {
+  const { whole, decimal } = formatRupeesParts(amount);
+  return `₹${whole}${decimal}`;
+}
+
 /**
  * Smooth glowing white curve chart drawn in pure React Native Views
  * (works across Expo Go, native Android/iOS, and Web without native SVG deps).
  */
 function FinanceCurveChart({ values, xLabels }) {
   const [width, setWidth] = useState(0);
-  const height = 112;
-  const topPad = 14;
-  const bottomPad = 10;
+  const height = 108;
+  const topPad = 20;
+  const bottomPad = 8;
   const plotHeight = height - topPad - bottomPad;
 
   const { samples, maxVal } = useMemo(() => {
     const src = values.length >= 2 ? values : [values[0] || 0, values[0] || 0];
     const peak = Math.max(...src, 0);
-    const outCount = 38;
+    const outCount = 48;
     const out = [];
     for (let i = 0; i < outCount; i += 1) {
       const t = (i / (outCount - 1)) * (src.length - 1);
@@ -158,8 +162,6 @@ function FinanceCurveChart({ values, xLabels }) {
     });
   }, [samples, maxVal, width, plotHeight]);
 
-  const colW = width > 0 ? width / samples.length + 0.8 : 0;
-
   return (
     <View style={styles.chartOuter}>
       <View
@@ -171,21 +173,8 @@ function FinanceCurveChart({ values, xLabels }) {
       >
         {width > 0 && (
           <>
-            {/* Soft area glow columns */}
-            {points.map((pt, idx) => (
-              <View
-                key={`area-${idx}`}
-                style={{
-                  position: 'absolute',
-                  left: pt.x - colW / 2,
-                  top: pt.y,
-                  bottom: 0,
-                  width: colW,
-                  backgroundColor:
-                    maxVal > 0 ? 'rgba(255, 255, 255, 0.13)' : 'rgba(255, 255, 255, 0.06)',
-                }}
-              />
-            ))}
+            {/* Baseline hairline */}
+            <View style={styles.chartBaseline} />
 
             {/* Smooth polyline segments */}
             {points.slice(0, -1).map((p1, idx) => {
@@ -196,7 +185,7 @@ function FinanceCurveChart({ values, xLabels }) {
               const cx = (p1.x + p2.x) / 2;
               const cy = (p1.y + p2.y) / 2;
               const angle = Math.atan2(dy, dx);
-              const thickness = 2.4;
+              const thickness = 2.6;
               return (
                 <View
                   key={`seg-${idx}`}
@@ -208,7 +197,7 @@ function FinanceCurveChart({ values, xLabels }) {
                     height: thickness,
                     borderRadius: thickness / 2,
                     backgroundColor:
-                      maxVal > 0 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.45)',
+                      maxVal > 0 ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.45)',
                     transform: [{ rotate: `${angle}rad` }],
                   }}
                 />
@@ -547,7 +536,10 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
       >
         <View style={styles.orderRowTop}>
           <View style={styles.orderRowLeft}>
-            <Text style={styles.orderNumberText}>#{orderNum} · {orderShopName(ord)}</Text>
+            <Text style={styles.orderNumberText}>#{orderNum}</Text>
+            <View style={styles.orderShopPill}>
+              <Text style={styles.orderShopPillText}>{orderShopName(ord)}</Text>
+            </View>
             <Text style={styles.orderCustomerText} numberOfLines={1}>
               {ord.customerName || ord.name || 'Customer'}
             </Text>
@@ -619,7 +611,30 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
               </PressableScale>
             </View>
 
-            <ShopSelector includeAll value={shopScope} onChange={setShopScope} />
+            <View style={styles.heroShopTrack} accessibilityRole="radiogroup" accessibilityLabel="Filter by shop">
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'main', label: 'Main' },
+                { id: 'new', label: 'New' },
+              ].map((opt) => {
+                const selected = shopScope === opt.id;
+                return (
+                  <PressableScale
+                    key={opt.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    onPress={() => setShopScope(opt.id)}
+                    haptic="selection"
+                    containerStyle={{ flex: 1 }}
+                    style={[styles.heroShopBtn, selected && styles.heroShopBtnActive]}
+                  >
+                    <Text style={[styles.heroShopText, selected && styles.heroShopTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </PressableScale>
+                );
+              })}
+            </View>
             <View style={styles.heroAmountBlock}>
               <View style={styles.heroAmountRow}>
                 <Text style={styles.heroCurrency}>₹</Text>
@@ -668,51 +683,79 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
             <FinanceCurveChart values={chartModel.values} xLabels={chartModel.xLabels} />
           </View>
 
-          {/* Lower Content: Summary Metrics + Collected Orders */}
+          {/* Lower Content: Quiet Summary Metrics + Orders */}
           <View style={styles.body} onLayout={e => { bodyY.current = e.nativeEvent.layout.y; }}>
             <View style={styles.summaryRow}>
               <View style={styles.summaryCard}>
-                <View style={[styles.summaryIconBox, { backgroundColor: COLORS.successLight }]}>
-                  <Ionicons name="cash-outline" size={17} color={COLORS.success} />
-                </View>
-                <Text style={styles.summaryLabel}>Delivered sales</Text>
-                <Text style={styles.summaryValue}>
-                  ₹{periodSummary.collectedTotal.toLocaleString('en-IN')}
+                <Text style={styles.summaryLabel}>Orders</Text>
+                <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit>
+                  {periodSummary.inPeriod.length.toLocaleString('en-IN')}
                 </Text>
-                <Text style={styles.summaryMeta}>
-                  {periodSummary.collected.length}{' '}
-                  {periodSummary.collected.length === 1 ? 'order' : 'orders'} delivered
+                <Text style={styles.summaryMeta} numberOfLines={1}>
+                  {periodSummary.pendingCount > 0
+                    ? `${periodSummary.pendingCount} pending · ${formatRupees(periodSummary.pendingTotal)}`
+                    : periodSummary.avgOrder > 0
+                    ? `Avg ${formatRupees(periodSummary.avgOrder)}`
+                    : `${periodSummary.collected.length} delivered`}
                 </Text>
               </View>
 
               <View style={styles.summaryCard}>
-                <View style={[styles.summaryIconBox, { backgroundColor: COLORS.primaryLight }]}>
-                  <Ionicons name="receipt-outline" size={17} color={COLORS.primaryDark} />
-                </View>
-                <Text style={styles.summaryLabel}>Total Orders</Text>
-                <Text style={styles.summaryValue}>{periodSummary.inPeriod.length}</Text>
-                <Text style={styles.summaryMeta}>
-                  {periodSummary.pendingCount > 0
-                    ? `₹${periodSummary.pendingTotal.toLocaleString('en-IN')} in progress`
-                    : periodSummary.avgOrder > 0
-                    ? `Avg ₹${periodSummary.avgOrder.toLocaleString('en-IN')}`
-                    : 'No pending orders'}
+                <Text style={styles.summaryLabel}>Net collections</Text>
+                <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit>
+                  {formatRupees(receipts.net)}
+                </Text>
+                <Text style={styles.summaryMeta} numberOfLines={1}>
+                  {receipts.discounts > 0
+                    ? `Gross ${formatRupees(receipts.gross)} · −${formatRupees(receipts.discounts)} off`
+                    : `Gross ${formatRupees(receipts.gross)}`}
                 </Text>
               </View>
             </View>
 
-            <View style={[styles.summaryCard, { flex: 0, marginBottom: 16 }]}>
-              <Text style={styles.summaryLabel}>Net collections · selected period</Text>
-              <Text style={styles.summaryValue}>₹{receipts.net.toLocaleString('en-IN')}</Text>
-              <Text style={styles.summaryMeta}>Cash ₹{receipts.cash} · UPI ₹{receipts.upi} · Card ₹{receipts.card}</Text>
-              <Text style={styles.summaryMeta}>Refunds ₹{receipts.refunds}</Text>
-              <Text style={styles.summaryMeta}>Gross delivered ₹{receipts.gross} · Discounts ₹{receipts.discounts}</Text>
-              <Text style={styles.summaryMeta}>All orders now · ₹{receipts.outstanding} due · ₹{receipts.refundDue} to refund</Text>
+            <View style={styles.paymentsCard}>
+              <View style={styles.paymentsRow}>
+                {[
+                  { key: 'cash', label: 'Cash', value: receipts.cash },
+                  { key: 'upi', label: 'UPI', value: receipts.upi },
+                  { key: 'card', label: 'Card', value: receipts.card },
+                ].map((m, idx) => (
+                  <React.Fragment key={m.key}>
+                    {idx > 0 && <View style={styles.breakdownDivider} />}
+                    <View style={styles.paymentsCol}>
+                      <Text style={styles.breakdownLabel}>{m.label}</Text>
+                      <Text style={styles.paymentsValue} numberOfLines={1} adjustsFontSizeToFit>
+                        {formatRupees(m.value)}
+                      </Text>
+                    </View>
+                  </React.Fragment>
+                ))}
+              </View>
+
+              {(receipts.refunds > 0 || receipts.outstanding > 0 || receipts.refundDue > 0) && (
+                <View style={styles.alertsStrip}>
+                  {receipts.refunds > 0 && (
+                    <Text style={[styles.alertsStripText, { color: COLORS.danger }]}>
+                      Refunded {formatRupees(receipts.refunds)}
+                    </Text>
+                  )}
+                  {receipts.outstanding > 0 && (
+                    <Text style={[styles.alertsStripText, { color: COLORS.warning }]}>
+                      {formatRupees(receipts.outstanding)} due
+                    </Text>
+                  )}
+                  {receipts.refundDue > 0 && (
+                    <Text style={[styles.alertsStripText, { color: COLORS.danger }]}>
+                      {formatRupees(receipts.refundDue)} to refund
+                    </Text>
+                  )}
+                </View>
+              )}
             </View>
 
             {/* Orders List Header + Switcher */}
             <View style={styles.listHeaderRow} onLayout={e => { headerY.current = e.nativeEvent.layout.y; }}>
-              <Text style={styles.listHeading}>Orders in Period</Text>
+              <Text style={styles.listHeading}>Orders</Text>
               <View style={styles.toggleRow}>
                 {[
                   { key: 'collected', label: `Delivered (${periodSummary.collected.length})` },
@@ -758,11 +801,10 @@ export const AnalyticsScreen = ({ embedded = false, onBack = null }) => {
                         <View style={styles.dateCalendarIcon}>
                           <Ionicons name="calendar" size={12} color={COLORS.primaryDark} />
                         </View>
-                        <Text style={styles.dateSeparatorTitle}>{section.title}</Text>
+                        <Text style={styles.dateSeparatorTitle} numberOfLines={1}>{section.title}</Text>
                       </View>
                       <Text style={styles.dateSeparatorMeta}>
-                        {orderListFilter === 'all' ? section.count : section.collectedCount} total · ₹
-                        {section.collectedTotal.toLocaleString('en-IN')}
+                        {orderListFilter === 'all' ? section.count : section.collectedCount} total · {formatRupees(section.collectedTotal)}
                       </Text>
                     </View>
                     <View style={styles.ordersStack}>
@@ -1102,6 +1144,35 @@ const styles = StyleSheet.create({
     color: COLORS.textWhite,
     letterSpacing: 0.2,
   },
+  heroShopTrack: {
+    flexDirection: 'row',
+    gap: 4,
+    marginHorizontal: 14,
+    marginBottom: 12,
+    padding: 4,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  heroShopBtn: {
+    minHeight: 34,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  heroShopBtnActive: {
+    backgroundColor: COLORS.surface,
+    ...SHADOWS.sm,
+  },
+  heroShopText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
+  heroShopTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+  },
   heroAmountBlock: {
     alignItems: 'center',
     paddingHorizontal: 20,
@@ -1182,6 +1253,14 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
   },
+  chartBaseline: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 8,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  },
   xAxisRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1201,24 +1280,17 @@ const styles = StyleSheet.create({
   summaryRow: {
     flexDirection: 'row',
     gap: 10,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   summaryCard: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: COLORS.surface,
     borderRadius: 18,
     padding: 14,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     ...SHADOWS.sm,
-  },
-  summaryIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
   },
   summaryLabel: {
     ...TYPE.caption,
@@ -1239,13 +1311,76 @@ const styles = StyleSheet.create({
     color: COLORS.textLight,
     marginTop: 3,
   },
+  paymentsCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    gap: 10,
+    ...SHADOWS.sm,
+  },
+  paymentsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  paymentsCol: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    gap: 3,
+  },
+  paymentsValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    ...TYPE.tabular,
+  },
+  breakdownDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 26,
+    backgroundColor: COLORS.border,
+  },
+  breakdownLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textLight,
+  },
+  alertsStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 12,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.borderLight,
+  },
+  alertsStripText: {
+    fontSize: 12,
+    fontWeight: '700',
+    ...TYPE.tabular,
+  },
   pager: { gap: 6, marginVertical: 12 },
   pageRange: { ...TYPE.caption, textAlign: 'center', color: COLORS.textSecondary },
-  pageButtons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  pageButtons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   pageNumber: { ...TYPE.subhead, ...TYPE.tabular, fontWeight: '700', color: COLORS.textPrimary, flexShrink: 1 },
-  jumpButton: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 3, minHeight: 44 },
+  jumpButton: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 44,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
   jumpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14, borderRadius: 12 },
-  pageButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.primarySoft, borderRadius: 14 },
+  pageButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: COLORS.primaryBorder, borderRadius: 14 },
   listHeaderRow: {
     flexWrap: 'wrap',
     flexDirection: 'row',
@@ -1304,6 +1439,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    flex: 1,
+    minWidth: 0,
   },
   dateCalendarIcon: {
     width: 22,
@@ -1312,16 +1449,19 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   dateSeparatorTitle: {
     ...TYPE.subhead,
     fontWeight: '700',
     color: COLORS.primaryDark,
+    flexShrink: 1,
   },
   dateSeparatorMeta: {
     ...TYPE.caption,
     fontWeight: '700',
     color: COLORS.textSecondary,
+    flexShrink: 0,
     ...TYPE.tabular,
   },
   ordersStack: {
@@ -1345,7 +1485,7 @@ const styles = StyleSheet.create({
   orderRowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     flex: 1,
     minWidth: 0,
   },
@@ -1354,13 +1494,29 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     color: COLORS.primaryDark,
+    flexShrink: 0,
     ...TYPE.tabular,
+  },
+  orderShopPill: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    flexShrink: 0,
+  },
+  orderShopPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   orderCustomerText: {
     ...TYPE.subhead,
     fontWeight: '600',
     color: COLORS.textPrimary,
     flex: 1,
+    minWidth: 0,
   },
   orderItemsText: {
     ...TYPE.footnote,

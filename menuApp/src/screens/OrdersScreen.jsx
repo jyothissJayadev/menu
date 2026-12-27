@@ -10,7 +10,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { FlatList } from 'react-native-gesture-handler';
+import { ScrollView as RNGHScrollView } from 'react-native-gesture-handler';
+import Animated, { Easing, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -25,6 +26,9 @@ import { CreateOrderModal } from '../components/CreateOrderModal';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 import { LiquidFilterSheet } from '../components/LiquidFilterSheet';
 import { PressableScale } from '../components/PressableScale';
+
+const LIST_LAYOUT = LinearTransition.duration(260).easing(Easing.bezier(0.23, 1, 0.32, 1));
+const renderGestureScrollView = (props) => <RNGHScrollView {...props} />;
 
 const FILTER_TABS = [
   { key: 'all', label: 'All' },
@@ -47,6 +51,7 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
   } = useApp();
 
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const listTargetRef = useScreenBlurTarget(!embedded);
   const ListFrame = embedded ? View : BlurTargetView;
   const listFrameProps = embedded ? {} : { ref: listTargetRef };
@@ -211,9 +216,11 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
 
         {/* Scrollable Cards Layer clipped cleanly below the top controls */}
         <ListFrame {...listFrameProps} style={styles.listFrame}>
-          <FlatList
+          <Animated.FlatList
             data={loading && orders.length === 0 ? [] : filteredOrders}
             keyExtractor={({ order }) => order._id}
+            itemLayoutAnimation={reducedMotion ? undefined : LIST_LAYOUT}
+            renderScrollComponent={renderGestureScrollView}
             renderItem={({ item, index }) => {
               const { group, order } = item;
               const showGroup = !index || group !== filteredOrders[index - 1].group;

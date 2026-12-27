@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inShop, orderShopName, orderReference, matchesOrderReference, displayOrderNumber, isActiveOrder, kitchenActivity, receiptActivity, dayKey, deliveryList, orderActivity, orderTiming, pickupDay, pickupAt, productionBoard, sectionsFor } from '../src/productionBoard.js';
+import { transferRows, inShop, orderShopName, orderReference, matchesOrderReference, displayOrderNumber, isActiveOrder, kitchenActivity, receiptActivity, dayKey, deliveryList, orderActivity, orderTiming, pickupDay, pickupAt, productionBoard, sectionsFor } from '../src/productionBoard.js';
 
 const now = Date.parse('2026-12-19T19:10:00+05:30');
 const order = { _id: 'a', orderNo: 'ORD-8', createdAt: new Date(now).toISOString(), date: '2026-12-20', time: '12:10 AM' };
@@ -72,10 +72,15 @@ test('partial completions keep production dates across reservations, sales, rewo
   };
   const { history, live } = productionBoard([display], [order]);
   assert.equal(history.reduce((n, r) => n + r.qty, 0), 3);
-  assert.equal(history[1].reverted, 1);
-  assert.equal(dayKey(history[2].at), '2026-12-18');
-  assert.equal(history[2].stock['sold/ORD-8'], 1);
-  assert.equal(history[2].stock.removed, 1);
+  const removed = history.find(r => r.removed);
+  assert.ok(removed);
+  assert.equal(removed.removedQty, 1);
+  assert.equal(dayKey(removed.at), '2026-12-20');
+  const lots = history.filter(r => !r.removed);
+  assert.equal(lots[1].reverted, 1);
+  assert.equal(dayKey(lots[2].at), '2026-12-18');
+  assert.equal(lots[2].stock['sold/ORD-8'], 1);
+  assert.equal(lots[2].stock.removed, 1);
   assert.equal(live.length, 1);
   assert.equal(dayKey(live[0].at), '2026-12-21');
 });
@@ -206,6 +211,38 @@ test('shop filters keep legacy orders in Main and show the saved origin', () => 
   assert.ok(rows.every(row => inShop(row, 'all')));
 });
 
+test('chiller audit and display removals appear in history separately', () => {
+  const at = new Date(now).toISOString();
+  const audited = {
+    ...batch, _id: 'aud-1', pending: 0, orderId: null, available: 0,
+    history: [
+      { action: 'available → removed', qty: 2, by: 'Manager', at, reason: 'Audit: Expired', auditId: 'a1' },
+    ],
+  };
+  const displayRemoved = {
+    ...batch, _id: 'rem-1', pending: 0, orderId: null, available: 1,
+    history: [
+      { action: 'available → removed', qty: 1, by: 'Chef', at, reason: 'Damaged' },
+    ],
+  };
+  const { history } = productionBoard([audited, displayRemoved], []);
+  assert.equal(history.length, 2);
+  const auditRow = history.find(r => r.batch._id === 'aud-1');
+  const displayRow = history.find(r => r.batch._id === 'rem-1');
+  assert.equal(auditRow.removed, true);
+  assert.equal(auditRow.removedFromAudit, true);
+  assert.equal(auditRow.removedQty, 2);
+  assert.equal(auditRow.removedReason, 'Audit: Expired');
+  assert.equal(displayRow.removed, true);
+  assert.equal(displayRow.removedFromAudit, false);
+  assert.equal(displayRow.removedQty, 1);
+  assert.equal(displayRow.removedReason, 'Damaged');
+  assert.equal(kitchenActivity(audited)[0].label, 'Removed in audit');
+  assert.equal(kitchenActivity(displayRemoved)[0].label, 'Removed from display');
+  const sections = sectionsFor(history, 'history', now, {}, false);
+  assert.equal(sections[0].qty, 3);
+});
+
 test('cancelled display requests appear in history without adding ready cakes', () => {
   const display = { ...batch, pending: 0, orderId: null, history: [{
     action: 'pending → cancelled', qty: 2, requestCancelled: true, by: 'Chef',
@@ -216,4 +253,33 @@ test('cancelled display requests appear in history without adding ready cakes', 
   assert.equal(board.history[0].requestCancelled, true);
   assert.equal(board.history[0].reverted, 2);
   assert.equal(kitchenActivity(display)[0].label, 'Request cancelled');
+});
+
+test('new and previously flagged extra sales each have one history entry', () => {
+  for (const legacy of [{}, { needsReview: true }]) {
+    const sale = { ...batch, ...legacy, pending: 0, overrideReason: 'Extra bake',
+      recordedByName: 'Chef', history: [
+        { action: 'pending → reserved', orderNo: order.orderNo, qty: 1, at: order.createdAt },
+        { action: 'Stock override', qty: 1, at: order.createdAt },
+        { action: 'reserved → sold', orderNo: order.orderNo, qty: 1, at: order.createdAt },
+      ] };
+    const board = productionBoard([sale], [order]);
+    assert.equal(board.live.length, 0);
+    assert.equal(board.history.length, 1);
+    assert.equal(board.history[0].extraSale, true);
+    assert.equal(board.history[0].order, order);
+    assert.equal(board.history[0].exits[0].label, 'delivered');
+  }
+});
+
+test('only routed reservations appear alongside display stock in transfers', () => {
+  const main = { ...batch, location: 'main', pending: 0, available: 1,
+    reserved: { a: 2, other: 1 }, transferOrderId: 'a', orderNumbers: { a: order.orderNo } };
+  const rows = transferRows([main]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].limit, 1);
+  assert.equal(rows[1].limit, 2);
+  assert.equal(rows[1].reservationNo, order.orderNo);
+  assert.notEqual(rows[0].rowKey, rows[1].rowKey);
+  assert.deepEqual(transferRows([{ ...main, location: 'new', available: 0 }]), []);
 });

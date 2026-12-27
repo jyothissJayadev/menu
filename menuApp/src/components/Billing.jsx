@@ -48,9 +48,255 @@ export function OrderPaymentSheet({ order, kind, close, onDelivered }) {
     }
     if (deliver) onDelivered?.();
   }
+  if (deliver) {
+    return <DeliverSheet order={order} close={close} onSubmit={submit} />;
+  }
   return <EntrySheet kind={kind} close={close} onSave={submit}
-    limit={kind === 'refund' ? order.amountPaid : order.balanceDue}
-    credit={deliver ? () => submit({ status: 'delivered', credit: true }, true) : null} />;
+    limit={kind === 'refund' ? order.amountPaid : order.balanceDue} />;
+}
+
+function DeliverSheet({ order, close, onSubmit }) {
+  const subtotal = order.subtotal ?? order.total;
+  const paid = order.amountPaid || 0;
+  const [discount, setDiscount] = useState(order.discount ?? null);
+  const [discountDirty, setDiscountDirty] = useState(false);
+  const [showDiscount, setShowDiscount] = useState(false);
+  const [discountInput, setDiscountInput] = useState('');
+  const [discountError, setDiscountError] = useState('');
+  const [method, setMethod] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [id] = useState(() => makePaymentId());
+
+  const { total, off, due } = quote(subtotal, discount, paid);
+  const maxDiscount = Math.max(0, (cents(subtotal) - cents(paid)) / 100);
+  const canDeliverPaid = due === 0 || (due > 0 && Boolean(method));
+
+  const applyDiscount = () => {
+    const trimmed = discountInput.trim();
+    if (!trimmed) {
+      setDiscountError('Enter a discount amount.');
+      return;
+    }
+    if (!/^\d+(\.\d{0,2})?$/.test(trimmed)) {
+      setDiscountError('Enter a valid amount.');
+      return;
+    }
+    const val = Number(trimmed);
+    if (val <= 0) {
+      setDiscountError('Discount must be greater than ₹0.');
+      return;
+    }
+    if (val > maxDiscount) {
+      setDiscountError(`Discount cannot exceed ${money(maxDiscount)}.`);
+      return;
+    }
+    setDiscount({ type: 'amount', value: val, reason: '' });
+    setDiscountDirty(true);
+    setDiscountError('');
+    setShowDiscount(false);
+    setDiscountInput('');
+  };
+
+  const removeDiscount = () => {
+    setDiscount(null);
+    setDiscountDirty(true);
+    setDiscountError('');
+    setDiscountInput('');
+    setShowDiscount(false);
+  };
+
+  async function submit(action) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      close();
+    } catch (e) {
+      setError(e.message || 'Check the order and try again.');
+      setBusy(false);
+    }
+  }
+
+  const discountPayload = discountDirty ? { discount } : {};
+
+  return (
+    <Modal transparent animationType="slide" onRequestClose={() => !busy && close()}>
+      <KeyboardAvoidingView style={s.shade} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView style={s.sheet} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+          <View style={s.row}>
+            <Text style={TYPE.title3}>Collect & deliver</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close payment sheet"
+              disabled={busy}
+              onPress={close}
+              style={s.closeIconBtn}
+            >
+              <Ionicons name="close" size={20} color={c.textSecondary} />
+            </Pressable>
+          </View>
+
+          {/* Clean summary card (no disabled input) */}
+          <View style={s.summaryBox}>
+            {(off > 0 || paid > 0) && (
+              <View style={s.summaryMetaGroup}>
+                <View style={s.row}>
+                  <Text style={s.summaryMetaLabel}>Subtotal</Text>
+                  <Text style={s.summaryMetaVal}>{money(subtotal)}</Text>
+                </View>
+                {off > 0 && (
+                  <View style={s.row}>
+                    <Text style={[s.summaryMetaLabel, { color: c.success }]}>
+                      Discount{discount?.type === 'percentage' ? ` (${discount.value}%)` : ''}
+                    </Text>
+                    <Text style={[s.summaryMetaVal, { color: c.success }]}>−{money(off)}</Text>
+                  </View>
+                )}
+                {paid > 0 && (
+                  <View style={s.row}>
+                    <Text style={s.summaryMetaLabel}>Already paid</Text>
+                    <Text style={s.summaryMetaVal}>−{money(paid)}</Text>
+                  </View>
+                )}
+                <View style={s.summaryRule} />
+              </View>
+            )}
+            <View style={s.row}>
+              <Text style={s.dueLabel}>{due > 0 ? 'Amount to collect' : 'Balance due'}</Text>
+              <Text style={[s.dueAmount, due === 0 && { color: c.success }]}>{money(due)}</Text>
+            </View>
+          </View>
+
+          {/* Inline discount section */}
+          <View style={s.discountSection}>
+            <View style={s.row}>
+              <Text style={s.fieldLabel}>Discount</Text>
+              <View style={s.headerRight}>
+                {discount && !showDiscount && (
+                  <Pressable accessibilityRole="button" onPress={removeDiscount} hitSlop={8}>
+                    <Text style={s.removeLink}>Remove</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => {
+                    setShowDiscount(prev => !prev);
+                    setDiscountError('');
+                    if (!showDiscount && discount?.type === 'amount') {
+                      setDiscountInput(String(discount.value));
+                    } else if (!showDiscount) {
+                      setDiscountInput('');
+                    }
+                  }}
+                  style={[s.discountChip, !!discount && s.discountChipActive]}
+                >
+                  <Ionicons
+                    name={discount ? 'pricetag' : 'pricetag-outline'}
+                    size={12}
+                    color={discount ? c.primary : c.primaryDark}
+                  />
+                  <Text style={s.discountChipText}>
+                    {showDiscount ? 'Cancel' : discount ? 'Edit' : '+ Add discount'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {showDiscount && (
+              <View style={s.discountEditor}>
+                <TextInput
+                  accessibilityLabel="Discount amount"
+                  style={s.input}
+                  keyboardType="decimal-pad"
+                  placeholder="Enter discount in ₹"
+                  placeholderTextColor={c.textLight}
+                  value={discountInput}
+                  onChangeText={(val) => {
+                    setDiscountInput(val);
+                    if (discountError) setDiscountError('');
+                  }}
+                />
+                <View style={s.choices}>
+                  {[50, 20, 10].filter(n => n <= maxDiscount).map(n => (
+                    <Action
+                      key={n}
+                      label={money(n)}
+                      onPress={() => {
+                        setDiscountInput(String(n));
+                        if (discountError) setDiscountError('');
+                      }}
+                    />
+                  ))}
+                  <Action primary label="Apply" onPress={applyDiscount} />
+                </View>
+                {!!discountError && <Text style={{ color: c.danger, fontSize: 13 }}>{discountError}</Text>}
+              </View>
+            )}
+          </View>
+
+          {/* Payment method selector (only needed when balance remains) */}
+          {due > 0 && (
+            <View style={{ gap: 8 }}>
+              <Text style={s.fieldLabel}>Payment method</Text>
+              <View style={s.deliverMethodRow}>
+                {Object.entries(methods).map(([key, label]) => {
+                  const selected = method === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      onPress={() => setMethod(key)}
+                      style={[s.deliverMethodBtn, selected && s.deliverMethodBtnActive]}
+                    >
+                      <Text style={[s.deliverMethodText, selected && s.deliverMethodTextActive]}>
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          {!!error && <Text style={{ color: c.danger, fontSize: 13 }}>{error}</Text>}
+
+          <View style={{ gap: 8, marginTop: 2 }}>
+            <Action
+              primary
+              disabled={busy || !canDeliverPaid || total < paid}
+              label={due > 0 ? `Collect ${money(due)} & deliver` : 'Mark delivered'}
+              onPress={() =>
+                submit(() =>
+                  due > 0
+                    ? onSubmit({
+                        type: 'payment',
+                        amount: due,
+                        method,
+                        note: '',
+                        id,
+                        ...discountPayload,
+                      })
+                    : onSubmit({ status: 'delivered', credit: true, ...discountPayload }, true)
+                )
+              }
+            />
+            {due > 0 && (
+              <Action
+                label="Deliver without payment"
+                disabled={busy}
+                onPress={() =>
+                  submit(() => onSubmit({ status: 'delivered', credit: true, ...discountPayload }, true))
+                }
+              />
+            )}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
 }
 
 function EntrySheet({ kind, limit, initial, onSave, close, credit }) {
@@ -469,4 +715,93 @@ const s = StyleSheet.create({
   text: { fontSize: 15, color: c.textPrimary, flexShrink: 1, fontVariant: ['tabular-nums'] },
   meta: { color: c.textSecondary, fontSize: 12, fontWeight: '600' },
   input: { borderWidth: 1, borderColor: c.primaryBorderStrong, padding: 14, fontSize: 17, borderRadius: 14, color: c.textPrimary },
+  closeIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: c.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryBox: {
+    backgroundColor: c.primarySoft,
+    borderWidth: 1,
+    borderColor: c.primaryBorder,
+    borderRadius: 18,
+    padding: 16,
+    gap: 8,
+  },
+  summaryMetaGroup: {
+    gap: 6,
+  },
+  summaryMetaLabel: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: c.textSecondary,
+  },
+  summaryMetaVal: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: c.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  summaryRule: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: c.primaryBorderStrong,
+    opacity: 0.6,
+    marginVertical: 4,
+  },
+  dueLabel: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: c.textPrimary,
+  },
+  dueAmount: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: c.primaryDark,
+    fontVariant: ['tabular-nums'],
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: c.textSecondary,
+  },
+  discountSection: {
+    gap: 10,
+  },
+  discountEditor: {
+    gap: 10,
+  },
+  removeLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: c.danger,
+  },
+  deliverMethodRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  deliverMethodBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: c.surfaceAlt,
+    borderWidth: 1.5,
+    borderColor: c.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deliverMethodBtnActive: {
+    backgroundColor: c.primary,
+    borderColor: c.primaryDark,
+  },
+  deliverMethodText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: c.textSecondary,
+  },
+  deliverMethodTextActive: {
+    color: c.surface,
+  },
 });

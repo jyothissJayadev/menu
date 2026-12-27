@@ -212,12 +212,14 @@ def edit(orderId, body, database, user):
         raw_name = body["name"] if "name" in body else body.get("customerName")
         name = text_value(raw_name if raw_name is not None else "").strip()
         if not name:
-            fail(400, "Customer name is required")
+            if not user:
+                fail(400, "Customer name is required")
+            name = "Customer"
         updates["name"] = name
 
     if "phone" in body:
         phone = formatted_phone(body.get("phone"))
-        if not phone:
+        if not phone and not user:
             fail(400, "Customer phone is required")
         updates["phone"] = phone
 
@@ -327,6 +329,10 @@ def order_status(orderId: str, body=Depends(read_body), database=Depends(db), us
             order["cancelReason"] = text_value(body.get("reason") or "Cancelled by shop")
         if "revision" in body and body["revision"] != order.get("revision"):
             fail(409, "Order changed. Reopen the order to check the balance.")
+        if target == "delivered" and "discount" in body:
+            price(order, body.get("discount"))
+            if order.get("refundDue"):
+                fail(409, "Discount cannot reduce total below the paid amount.")
         if target == "delivered" and order.get("balanceDue") and body.get("credit") is not True:
             fail(409, "Collect the balance or confirm delivery on credit.")
         balance(order, target)
@@ -342,10 +348,8 @@ def payment(orderId: str, body=Depends(read_body), database=Depends(db), user=De
         if not order:
             fail(404, "Order not found")
         check_order_access(order, user)
-        if not record(order, body, user):
+        if not record(order, body, user, existing=True):
             return order, []
-        if body.get("revision") != order.get("revision"):
-            fail(409, "Order changed. Refresh and check the balance.")
         if body.get("deliver"):
             if order["status"] != "ready" or order["paymentStatus"] != "paid" or body["type"] != "payment":
                 fail(409, "Finish preparation and collect the full balance first.")

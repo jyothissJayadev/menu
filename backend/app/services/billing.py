@@ -49,7 +49,7 @@ def balance(order, target=None):
                  refundDue=max(0, -due) / 100, paymentStatus=status)
 
 
-def record(order, data, user):
+def record(order, data, user, *, existing=False):
     if not isinstance(data, dict) or data.get("method") not in ("cash", "upi", "card"):
         fail(400, "Select a payment method.")
     token = data.get("id")
@@ -66,6 +66,16 @@ def record(order, data, user):
             if any(previous[k] != v for k, v in entry.items()):
                 fail(409, "Payment ID already used.")
             return False
+    # A retry can arrive after the original payment advanced the revision.
+    if existing:
+        if data.get("revision") != order.get("revision"):
+            fail(409, "Order changed. Refresh and check the balance.")
+        if data.get("deliver") and "discount" in data:
+            if order["status"] != "ready" or data.get("type") != "payment":
+                fail(409, "Finish preparation before collecting payment.")
+            price(order, data.get("discount"))
+            if order.get("refundDue"):
+                fail(409, "Discount cannot reduce total below the paid amount.")
     if kind == "refund" and user.get("role") not in ("admin", "manager"):
         fail(403, "Ask a manager to record the refund.")
     if "payments" not in order:

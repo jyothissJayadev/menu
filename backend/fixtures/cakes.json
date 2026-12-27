@@ -31,5 +31,6 @@
   {"categoryName": "Cakes", "name": "Fruit Casade", "variants": [{"weight": "0.5 kg", "price": 725}, {"weight": "1 kg", "price": 1450}]},
   {"categoryName": "Cakes", "name": "Belgium Fudge", "variants": [{"weight": "0.5 kg", "price": 725}, {"weight": "1 kg", "price": 1450}]},
   {"categoryName": "Cakes", "name": "Spanish Delight", "variants": [{"weight": "0.5 kg", "price": 675}, {"weight": "1 kg", "price": 1350}]},
-  {"categoryName": "Cakes", "name": "Nutella Fantasy", "variants": [{"weight": "0.5 kg", "price": 725}, {"weight": "1 kg", "price": 1450}]}
+  {"categoryName": "Cakes", "name": "Nutella Fantasy", "variants": [{"weight": "0.5 kg", "price": 725}, {"weight": "1 kg", "price": 1450}]},
+  {"categoryName": "Cakes", "name": "Honey German", "variants": [{"weight": "0.5 kg", "price": 650}, {"weight": "1 kg", "price": 1300}]}
 ]

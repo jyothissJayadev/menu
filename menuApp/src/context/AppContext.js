@@ -18,7 +18,11 @@ export const AppProvider = ({ children, signOut }) => {
   const { showToast } = useToast();
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [{ orders, batches }, setBoard] = useState({ orders: [], batches: [] });
+  const [{ orders, batches, boardRevision }, setBoard] = useState({
+    orders: [],
+    batches: [],
+    boardRevision: -1,
+  });
   const [lastSync, setLastSync] = useState(Date.now);
   const revision = React.useRef(-1);
   const refreshBoard = useCallback(async () => {
@@ -27,7 +31,11 @@ export const AppProvider = ({ children, signOut }) => {
       setLastSync(Date.now());
       if (board.orders && board.revision > revision.current) {
         revision.current = board.revision;
-        setBoard(board);
+        setBoard({
+          orders: board.orders,
+          batches: board.batches,
+          boardRevision: board.revision,
+        });
       }
       return true;
     } catch {
@@ -355,7 +363,7 @@ export const AppProvider = ({ children, signOut }) => {
     refreshData,
     categories,
     items,
-    orders, batches, shop, changeShop, savingShop, orderShop, setOrderFilter, stock, refreshBoard, lastSync,
+    orders, batches, boardRevision, shop, changeShop, savingShop, orderShop, setOrderFilter, stock, refreshBoard, lastSync,
     customers: derivedCustomers,
     todayOrders,
     activeStatusFilter,

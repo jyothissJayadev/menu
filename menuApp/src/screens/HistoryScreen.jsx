@@ -26,15 +26,143 @@ import { Header } from '../components/Header';
 import { StatusBadge } from '../components/StatusBadge';
 import { OrderDetailModal } from '../components/OrderDetailModal';
 
+function firstDate(...values) {
+  for (const value of values) {
+    if (value && Number.isFinite(Date.parse(value))) return new Date(value);
+  }
+  return null;
+}
+
+function historyDate(order) {
+  return firstDate(order.updatedAt, order.startTime, order.createdAt);
+}
+
+function DirectorySearch({ searchQuery, setSearchQuery, placeholder }) {
+  return (
+    <View style={styles.searchSection}>
+      <View style={styles.searchBar}>
+        <Ionicons name="search" size={16} color={COLORS.textLight} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder={placeholder}
+          placeholderTextColor={COLORS.textLight}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <Ionicons name="close-circle" size={16} color={COLORS.textLight} />
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+}
+
+export function CustomersScreen() {
+  const { customers, currentUser } = useApp();
+  const [searchQuery, setSearchQuery] = useState('');
+  // Customers filtered
+  const filteredCustomers = useMemo(() => {
+    if (!searchQuery.trim()) return customers;
+    const q = searchQuery.toLowerCase();
+    return customers.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.phone.includes(q)
+    );
+  }, [customers, searchQuery]);
+
+  const handleCall = (phone) => {
+    if (phone) {
+      Linking.openURL(`tel:${phone}`).catch(() => {
+        if (Platform.OS === 'web') {
+          window.alert(`Customer phone: ${phone}`);
+        } else {
+          Alert.alert('Phone Number', phone);
+        }
+      });
+    }
+  };
+
+  if (!hasFullWorkspace(currentUser?.role)) return null;
+  return (
+    <View style={{ flex: 1 }}>
+      <DirectorySearch searchQuery={searchQuery} setSearchQuery={setSearchQuery}
+        placeholder="Search customers by name or phone..." />
+      <FlatList
+        data={filteredCustomers}
+        keyExtractor={(item) => item._id || item.phone}
+        contentContainerStyle={styles.listContent}
+        renderItem={({ item }) => {
+          const ordersCount = item.ordersCount ?? item.totalOrders ?? 0;
+          const totalSpent = item.totalSpent ?? item.totalSpend ?? 0;
+          const lastOrderLabel = firstDate(item.lastOrderDate)?.toLocaleDateString([], {
+            day: 'numeric', month: 'short',
+          }) ?? '—';
+
+          return (
+            <View style={styles.customerCard}>
+              <View style={styles.customerCardTop}>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{item.name.charAt(0)}</Text>
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={styles.custName}>{item.name}</Text>
+                  <Text style={styles.custPhone}>{item.phone}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.callIconBtn}
+                  onPress={() => handleCall(item.phone)}
+                >
+                  <Ionicons name="call" size={16} color={COLORS.textWhite} />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.customerStatsRow}>
+                <View style={styles.custStatItem}>
+                  <Text style={styles.custStatLabel}>Orders</Text>
+                  <Text style={styles.custStatValue}>{ordersCount}</Text>
+                </View>
+                <View style={styles.custStatDivider} />
+                <View style={styles.custStatItem}>
+                  <Text style={styles.custStatLabel}>Total Spent</Text>
+                  <Text style={styles.custStatValue}>₹{Number(totalSpent).toLocaleString()}</Text>
+                </View>
+                <View style={styles.custStatDivider} />
+                <View style={styles.custStatItem}>
+                  <Text style={styles.custStatLabel}>Last Order</Text>
+                  <Text style={styles.custStatValueSmall}>{lastOrderLabel}</Text>
+                </View>
+              </View>
+
+              {item.favoriteItem && (
+                <View style={styles.favoriteBadge}>
+                  <Ionicons name="heart" size={12} color={COLORS.rose} />
+                  <Text style={styles.favoriteText}>
+                    Favorite: <Text style={{ fontWeight: '700' }}>{item.favoriteItem}</Text>
+                  </Text>
+                </View>
+              )}
+            </View>
+          );
+        }}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Ionicons name="people-outline" size={44} color={COLORS.textLight} />
+            <Text style={styles.emptyTitle}>No Customers Found</Text>
+            <Text style={styles.emptySubtitle}>No customer profiles match your search.</Text>
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
 export const HistoryScreen = ({ embedded = false }) => {
   const [scope, setScope] = useState('all');
-  const { orders, customers, currentUser } = useApp();
-  const showCustomers = hasFullWorkspace(currentUser?.role);
+  const { orders } = useApp();
   const blurTargetRef = useScreenBlurTarget(!embedded);
   const TargetWrap = embedded ? View : BlurTargetView;
   const targetWrapProps = embedded ? {} : { ref: blurTargetRef };
-  const [segment, setActiveSegment] = useState('orders');
-  const activeSegment = showCustomers ? segment : 'orders'; // 'orders' | 'customers'
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [statusSubFilter, setStatusSubFilter] = useState('all'); // 'all', 'delivered', 'cancelled'
@@ -60,7 +188,7 @@ export const HistoryScreen = ({ embedded = false }) => {
         );
       }
       return true;
-    }).sort((a, b) => Date.parse(b.updatedAt || b.startTime) - Date.parse(a.updatedAt || a.startTime));
+    }).sort((a, b) => (historyDate(b)?.getTime() ?? 0) - (historyDate(a)?.getTime() ?? 0));
   }, [orders, scope, statusSubFilter, searchQuery]);
 
   // Group orders strictly by date for section separation
@@ -68,34 +196,36 @@ export const HistoryScreen = ({ embedded = false }) => {
     const groupsMap = {};
 
     filteredPastOrders.forEach((order) => {
-      const orderDateObj = new Date(order.updatedAt || order.startTime);
+      const orderDateObj = historyDate(order);
       const today = new Date();
       const yesterday = new Date();
       yesterday.setDate(today.getDate() - 1);
 
       const isToday =
-        orderDateObj.getFullYear() === today.getFullYear() &&
-        orderDateObj.getMonth() === today.getMonth() &&
-        orderDateObj.getDate() === today.getDate();
+        orderDateObj?.getFullYear() === today.getFullYear() &&
+        orderDateObj?.getMonth() === today.getMonth() &&
+        orderDateObj?.getDate() === today.getDate();
 
       const isYesterday =
-        orderDateObj.getFullYear() === yesterday.getFullYear() &&
-        orderDateObj.getMonth() === yesterday.getMonth() &&
-        orderDateObj.getDate() === yesterday.getDate();
+        orderDateObj?.getFullYear() === yesterday.getFullYear() &&
+        orderDateObj?.getMonth() === yesterday.getMonth() &&
+        orderDateObj?.getDate() === yesterday.getDate();
 
       let headerTitle;
-      const formattedDatePart = orderDateObj.toLocaleDateString([], {
+      const formattedDatePart = orderDateObj?.toLocaleDateString([], {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
       });
 
-      if (isToday) {
+      if (!orderDateObj) {
+        headerTitle = 'Date unavailable';
+      } else if (isToday) {
         headerTitle = `Today • ${formattedDatePart}`;
       } else if (isYesterday) {
         headerTitle = `Yesterday • ${formattedDatePart}`;
       } else {
-        const weekday = orderDateObj.toLocaleDateString([], { weekday: 'short' });
+        const weekday = orderDateObj?.toLocaleDateString([], { weekday: 'short' });
         headerTitle = `${weekday} • ${formattedDatePart}`;
       }
 
@@ -114,27 +244,6 @@ export const HistoryScreen = ({ embedded = false }) => {
     return Object.values(groupsMap);
   }, [filteredPastOrders]);
 
-  // Customers filtered
-  const filteredCustomers = useMemo(() => {
-    if (!searchQuery.trim()) return customers;
-    const q = searchQuery.toLowerCase();
-    return customers.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.phone.includes(q)
-    );
-  }, [customers, searchQuery]);
-
-  const handleCall = (phone) => {
-    if (phone) {
-      Linking.openURL(`tel:${phone}`).catch(() => {
-        if (Platform.OS === 'web') {
-          window.alert(`Customer phone: ${phone}`);
-        } else {
-          Alert.alert('Phone Number', phone);
-        }
-      });
-    }
-  };
-
   const Wrapper = embedded ? View : SafeAreaView;
 
   return (
@@ -143,235 +252,105 @@ export const HistoryScreen = ({ embedded = false }) => {
 
       <TargetWrap {...targetWrapProps} style={{ flex: 1 }}>
 
-      {/* Segmented Controller */}
-      {showCustomers && <View style={styles.segmentContainer}>
-        <TouchableOpacity
-          style={[styles.segmentBtn, activeSegment === 'orders' && styles.segmentBtnActive]}
-          onPress={() => setActiveSegment('orders')}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name="archive-outline"
-            size={16}
-            color={activeSegment === 'orders' ? COLORS.primaryDark : COLORS.textSecondary}
-          />
-          <Text
-            style={[styles.segmentText, activeSegment === 'orders' && styles.segmentTextActive]}
-          >
-            Past Orders ({orders.length})
-          </Text>
-        </TouchableOpacity>
+      <DirectorySearch searchQuery={searchQuery} setSearchQuery={setSearchQuery}
+        placeholder="Search past order #, customer, phone..." />
+      <ShopSelector includeAll value={scope} onChange={setScope} />
 
-        <TouchableOpacity
-          style={[styles.segmentBtn, activeSegment === 'customers' && styles.segmentBtnActive]}
-          onPress={() => setActiveSegment('customers')}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name="people-outline"
-            size={16}
-            color={activeSegment === 'customers' ? COLORS.primaryDark : COLORS.textSecondary}
-          />
-          <Text
-            style={[styles.segmentText, activeSegment === 'customers' && styles.segmentTextActive]}
+      {/* Subfilter pills */}
+      <View style={styles.filterPillsRow}>
+        {['all', 'delivered', 'cancelled', 'Due'].map((st) => (
+          <TouchableOpacity
+            key={st}
+            style={[
+              styles.filterPill,
+              statusSubFilter === st && styles.filterPillActive,
+            ]}
+            onPress={() => setStatusSubFilter(st)}
           >
-            Customers ({customers.length})
-          </Text>
-        </TouchableOpacity>
-      </View>}
-
-      {/* Search Input */}
-      <View style={styles.searchSection}>
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={16} color={COLORS.textLight} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={
-              activeSegment === 'orders'
-                ? 'Search past order #, customer, phone...'
-                : 'Search customer directory by name or phone...'
-            }
-            placeholderTextColor={COLORS.textLight}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Ionicons name="close-circle" size={16} color={COLORS.textLight} />
-            </TouchableOpacity>
-          )}
-        </View>
+            <Text
+              style={[
+                styles.filterPillText,
+                statusSubFilter === st && styles.filterPillTextActive,
+              ]}
+            >
+              {st === 'all' ? 'All' : COLORS.status[st]?.label || st}
+            </Text>
+          </TouchableOpacity>
+        ))}
       </View>
 
-      {activeSegment === 'orders' && <ShopSelector includeAll value={scope} onChange={setScope} />}
-
-      {/* ORDERS ARCHIVE TAB: SEPARATED BY DATE */}
-      {activeSegment === 'orders' ? (
-        <>
-          {/* Subfilter pills */}
-          <View style={styles.filterPillsRow}>
-            {['all', 'delivered', 'cancelled', 'Due'].map((st) => (
-              <TouchableOpacity
-                key={st}
-                style={[
-                  styles.filterPill,
-                  statusSubFilter === st && styles.filterPillActive,
-                ]}
-                onPress={() => setStatusSubFilter(st)}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    statusSubFilter === st && styles.filterPillTextActive,
-                  ]}
-                >
-                  {st === 'all' ? 'All' : COLORS.status[st]?.label || st}
-                </Text>
-              </TouchableOpacity>
-            ))}
+      <SectionList
+        sections={dateSectionedOrders}
+        keyExtractor={(item) => item._id}
+        contentContainerStyle={styles.listContent}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.dateHeaderContainer}>
+            <View style={styles.dateHeaderLeft}>
+              <View style={styles.calendarIconBadge}>
+                <Ionicons name="calendar" size={13} color={COLORS.primaryDark} />
+              </View>
+              <Text style={styles.dateHeaderTitle}>{section.title}</Text>
+            </View>
+            <View style={styles.dateHeaderSummary}>
+              <Text style={styles.dateHeaderSummaryText}>
+                {section.data.length} {section.data.length === 1 ? 'order' : 'orders'} • ₹{section.totalRevenue}
+              </Text>
+            </View>
           </View>
-
-          <SectionList
-            sections={dateSectionedOrders}
-            keyExtractor={(item) => item._id}
-            contentContainerStyle={styles.listContent}
-            stickySectionHeadersEnabled={false}
-            renderSectionHeader={({ section }) => (
-              <View style={styles.dateHeaderContainer}>
-                <View style={styles.dateHeaderLeft}>
-                  <View style={styles.calendarIconBadge}>
-                    <Ionicons name="calendar" size={13} color={COLORS.primaryDark} />
-                  </View>
-                  <Text style={styles.dateHeaderTitle}>{section.title}</Text>
-                </View>
-                <View style={styles.dateHeaderSummary}>
-                  <Text style={styles.dateHeaderSummaryText}>
-                    {section.data.length} {section.data.length === 1 ? 'order' : 'orders'} • ₹{section.totalRevenue}
+        )}
+        renderItem={({ item }) => (
+          <TouchableOpacity
+            style={styles.historyCard}
+            activeOpacity={0.85}
+            onPress={() => setSelectedOrder(item)}
+          >
+            <View style={styles.cardHeader}>
+              <View>
+                <View style={styles.orderIdentRow}>
+                  <Text style={styles.dailyBadgeText}>
+                    {orderReference(item)} · {orderShopName(item)}
                   </Text>
                 </View>
-              </View>
-            )}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.historyCard}
-                activeOpacity={0.85}
-                onPress={() => setSelectedOrder(item)}
-              >
-                <View style={styles.cardHeader}>
-                  <View>
-                    <View style={styles.orderIdentRow}>
-                      <Text style={styles.dailyBadgeText}>
-                        {orderReference(item)} · {orderShopName(item)}
-                      </Text>
-                    </View>
-                    <Text style={styles.dateText}>
-                      {new Date(item.startTime).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </Text>
-                  </View>
-                  <StatusBadge status={item.status} size="small" />
-                </View>
-
-                <View style={styles.customerBrief}>
-                  <Ionicons name="person" size={14} color={COLORS.textSecondary} />
-                  <Text style={styles.customerName}>{item.customerName || item.name || 'Valued Customer'}</Text>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.tableText}>{item.table || 'Takeaway'}</Text>
-                </View>
-
-                {/* Items summary */}
-                <Text style={styles.itemsSummary} numberOfLines={1}>
-                  {item.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
+                <Text style={styles.dateText}>
+                  {firstDate(item.startTime, item.createdAt, item.updatedAt)?.toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }) ?? '—'}
                 </Text>
-
-                <View style={styles.cardFooter}>
-                  <View><Text style={styles.amountText}>₹{item.total}</Text><PaymentLabel order={item} /></View>
-                  <View style={styles.viewDetailsRow}>
-                    <Text style={styles.viewDetailsText}>View Receipt</Text>
-                    <Ionicons name="chevron-forward" size={14} color={COLORS.primary} />
-                  </View>
-                </View>
-              </TouchableOpacity>
-            )}
-            ListEmptyComponent={
-              <View style={styles.emptyContainer}>
-                <Ionicons name="file-tray-outline" size={44} color={COLORS.textLight} />
-                <Text style={styles.emptyTitle}>No Past Orders</Text>
-                <Text style={styles.emptySubtitle}>No past orders match your search criteria.</Text>
               </View>
-            }
-          />
-        </>
-      ) : (
-        /* CUSTOMERS DIRECTORY TAB */
-        <FlatList
-          data={filteredCustomers}
-          keyExtractor={(item) => item._id || item.phone}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => {
-            const ordersCount = item.ordersCount ?? item.totalOrders ?? 0;
-            const totalSpent = item.totalSpent ?? item.totalSpend ?? 0;
-            const lastOrderLabel = item.lastOrderDate
-              ? new Date(item.lastOrderDate).toLocaleDateString([], { day: 'numeric', month: 'short' })
-              : '—';
-
-            return (
-              <View style={styles.customerCard}>
-                <View style={styles.customerCardTop}>
-                  <View style={styles.avatar}>
-                    <Text style={styles.avatarText}>{item.name.charAt(0)}</Text>
-                  </View>
-                  <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={styles.custName}>{item.name}</Text>
-                    <Text style={styles.custPhone}>{item.phone}</Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.callIconBtn}
-                    onPress={() => handleCall(item.phone)}
-                  >
-                    <Ionicons name="call" size={16} color={COLORS.textWhite} />
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.customerStatsRow}>
-                  <View style={styles.custStatItem}>
-                    <Text style={styles.custStatLabel}>Orders</Text>
-                    <Text style={styles.custStatValue}>{ordersCount}</Text>
-                  </View>
-                  <View style={styles.custStatDivider} />
-                  <View style={styles.custStatItem}>
-                    <Text style={styles.custStatLabel}>Total Spent</Text>
-                    <Text style={styles.custStatValue}>₹{Number(totalSpent).toLocaleString()}</Text>
-                  </View>
-                  <View style={styles.custStatDivider} />
-                  <View style={styles.custStatItem}>
-                    <Text style={styles.custStatLabel}>Last Order</Text>
-                    <Text style={styles.custStatValueSmall}>{lastOrderLabel}</Text>
-                  </View>
-                </View>
-
-                {item.favoriteItem && (
-                  <View style={styles.favoriteBadge}>
-                    <Ionicons name="heart" size={12} color={COLORS.rose} />
-                    <Text style={styles.favoriteText}>
-                      Favorite: <Text style={{ fontWeight: '700' }}>{item.favoriteItem}</Text>
-                    </Text>
-                  </View>
-                )}
-              </View>
-            );
-          }}
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Ionicons name="people-outline" size={44} color={COLORS.textLight} />
-              <Text style={styles.emptyTitle}>No Customers Found</Text>
-              <Text style={styles.emptySubtitle}>No customer profiles match your search.</Text>
+              <StatusBadge status={item.status} size="small" />
             </View>
-          }
-        />
-      )}
+
+            <View style={styles.customerBrief}>
+              <Ionicons name="person" size={14} color={COLORS.textSecondary} />
+              <Text style={styles.customerName}>{item.customerName || item.name || 'Valued Customer'}</Text>
+              <Text style={styles.bullet}>•</Text>
+              <Text style={styles.tableText}>{item.table || 'Takeaway'}</Text>
+            </View>
+
+            {/* Items summary */}
+            <Text style={styles.itemsSummary} numberOfLines={1}>
+              {item.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
+            </Text>
+
+            <View style={styles.cardFooter}>
+              <View><Text style={styles.amountText}>₹{item.total}</Text><PaymentLabel order={item} /></View>
+              <View style={styles.viewDetailsRow}>
+                <Text style={styles.viewDetailsText}>View Receipt</Text>
+                <Ionicons name="chevron-forward" size={14} color={COLORS.primary} />
+              </View>
+            </View>
+          </TouchableOpacity>
+        )}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Ionicons name="file-tray-outline" size={44} color={COLORS.textLight} />
+            <Text style={styles.emptyTitle}>No Past Orders</Text>
+            <Text style={styles.emptySubtitle}>No past orders match your search criteria.</Text>
+          </View>
+        }
+      />
 
       {/* Order Detail Modal */}
       <OrderDetailModal
@@ -392,37 +371,6 @@ const styles = StyleSheet.create({
   },
   safeAreaEmbedded: {
     backgroundColor: 'transparent',
-  },
-  segmentContainer: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceAlt,
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 6,
-    borderRadius: 12,
-    padding: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 9,
-    borderRadius: 10,
-    gap: 6,
-  },
-  segmentBtnActive: {
-    backgroundColor: COLORS.surface,
-    ...SHADOWS.sm,
-  },
-  segmentText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  segmentTextActive: {
-    fontWeight: '800',
-    color: COLORS.primaryDark,
   },
   searchSection: {
     paddingHorizontal: 16,

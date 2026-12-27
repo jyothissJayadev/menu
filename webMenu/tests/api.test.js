@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apiFetch } from "../src/api.js";
+import { apiFetch, checkServerHealth } from "../src/api.js";
 
 function stalledRequest(t) {
   t.mock.method(globalThis, "fetch", (_, { signal }) => new Promise((resolve, reject) => {
@@ -34,4 +34,11 @@ test("closing camera cancels search without reporting a connection failure", asy
 test("a non-JSON stock conflict preserves the HTTP status", async t => {
   t.mock.method(globalThis, "fetch", async () => new Response("Out of stock", { status: 409 }));
   await assert.rejects(apiFetch("/orders"), { status: 409 });
+});
+
+test("a stalled health check reports a timeout", async t => {
+  stalledRequest(t);
+  const result = await checkServerHealth(5);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /timed out/);
 });

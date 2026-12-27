@@ -98,12 +98,11 @@ export const CountryCodePicker = ({ visible, selectedCountry, onSelect, onClose 
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                 >
-                  <Text style={styles.flag}>{item.flag}</Text>
-                  <Text style={[styles.name, active && styles.nameActive]} numberOfLines={1}>
-                    {item.name}
-                  </Text>
                   <Text style={[styles.dialCode, active && styles.dialCodeActive]}>
                     {item.dialCode}
+                  </Text>
+                  <Text style={[styles.name, active && styles.nameActive]} numberOfLines={1}>
+                    {item.name}
                   </Text>
                   {active && <Ionicons name="checkmark" size={18} color={COLORS.primary} />}
                 </TouchableOpacity>
@@ -190,9 +189,6 @@ const styles = StyleSheet.create({
   rowActive: {
     backgroundColor: COLORS.primarySoft,
   },
-  flag: {
-    fontSize: 20,
-  },
   name: {
     flex: 1,
     fontSize: 14,
@@ -204,6 +200,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   dialCode: {
+    minWidth: 46,
     fontSize: 14,
     fontWeight: '700',
     color: COLORS.textSecondary,

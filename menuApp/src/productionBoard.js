@@ -23,7 +23,10 @@ const clock = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-dig
 export const dayKey = ms => new Date(ms + offset).toISOString().slice(0, 10);
 export const timeLabel = ms => clock.format(ms);
 export const dateLabel = (ms, now) => {
-  const prefix = dayKey(ms) === dayKey(now) ? 'Today · ' : dayKey(ms) === dayKey(now + 86400000) ? 'Tomorrow · ' : '';
+  const key = dayKey(ms);
+  const prefix = key === dayKey(now) ? 'Today · '
+    : key === dayKey(now + 86400000) ? 'Tomorrow · '
+    : key === dayKey(now - 86400000) ? 'Yesterday · ' : '';
   return prefix + dayFormat.format(ms);
 };
 
@@ -137,11 +140,14 @@ export function kitchenActivity(batch) {
     const orderNo = event.orderNo || (action === 'Requested' && batch.orderNo);
     let label = kitchenLabels[action] || action;
     if (action === 'Requested') label = orderNo || batch.orderId ? activityLabels.pending : 'Cake requested';
-    if (action === 'Received' || action === 'available → transferred') {
+    if (action === 'Received' || action === 'available → transferred' || action === 'reserved → transferred') {
       label = event.destination === 'new' ? 'Main → New' : 'New → Main';
     }
     if (event.requestCancelled) label = 'Request cancelled';
     if (event.reworkId) label = 'Back to Making';
+    if (action === 'available → removed' && (event.auditId || /^audit:/i.test(String(reason || '').trim()))) {
+      label = 'Removed in audit';
+    }
     const destination = action === 'cooking → available' ? 'For display'
       : action === 'cooking → reserved' ? 'For order' : null;
     return {
@@ -225,6 +231,19 @@ export function completedLots(batch) {
   return lots;
 }
 
+export function transferRows(batches) {
+  return batches.flatMap(b => {
+    const rows = [];
+    if (b.available > 0) rows.push({ ...b, rowKey: b._id, limit: b.available });
+    const owner = b.transferOrderId;
+    if (owner && b.location === 'main' && b.reserved?.[owner] > 0) {
+      rows.push({ ...b, rowKey: b._id + '/' + owner, reservation: owner,
+        reservationNo: b.orderNumbers?.[owner] || b.orderNo, limit: b.reserved[owner] });
+    }
+    return rows;
+  });
+}
+
 export function productionBoard(batches, orders) {
   const byId = new Map(orders.map(o => [o._id, o]));
   const baking = [], live = [], history = [];
@@ -239,36 +258,40 @@ export function productionBoard(batches, orders) {
         qty: batch[stage], timed: Boolean(target || (order && !asap)), pickup });
     }
     for (const [index, e] of (batch.history || []).entries()) {
-      if (e.action === 'available → transferred') {
+      if (e.action === 'available → transferred' || e.action === 'reserved → transferred') {
         history.push({ id: batch._id + '/transfer/' + index, batch, stage: 'history',
           transfer: e.destination === 'new' ? 'Main → New' : 'New → Main',
           at: Date.parse(e.at), by: e.by, moved: e.qty, exits: [], stock: {} });
+      }
+      if (e.action === 'available → removed') {
+        const rawReason = String(e.reason || '').trim();
+        const isAudit = Boolean(e.auditId) || /^audit:/i.test(rawReason);
+        history.push({
+          id: batch._id + '/removed/' + index,
+          batch,
+          order,
+          stage: 'history',
+          removed: true,
+          removedFromAudit: isAudit,
+          removedReason: rawReason,
+          auditId: e.auditId,
+          at: Date.parse(e.at),
+          by: e.by,
+          qty: 0,
+          removedQty: e.qty,
+          exits: [],
+          stock: {},
+        });
       }
       if (e.action !== 'Order cancelled' && !e.requestCancelled) continue;
       history.push({ id: batch._id + '/cancel/' + index, batch, order: byId.get(e.orderId),
         stage: 'history', at: Date.parse(e.at), by: e.by, qty: 0, reverted: e.qty,
         cancelled: true, requestCancelled: e.requestCancelled, orderNo: e.orderNo, exits: [], stock: {} });
     }
-    if (batch.needsReview) {
-      history.push({
-        id: batch._id + '/review',
-        batch,
-        order,
-        stage: 'history',
-        needsReview: true,
-        overrideReason: batch.overrideReason,
-        recordedByName: batch.recordedByName,
-        at: Date.parse(batch.createdAt),
-        by: batch.recordedByName,
-        qty: batch.quantity,
-        orderNo: batch.orderNo,
-        exits: [],
-        stock: {},
-      });
-    }
     const lots = completedLots(batch);
     for (const lot of lots) {
-      history.push({ ...lot, id: batch._id + '/' + lot.index, batch, order, stage: 'history' });
+      const extraSale = Boolean(batch.overrideReason) && batch.history[lot.index].action === 'pending → reserved';
+      history.push({ ...lot, extraSale, id: batch._id + '/' + lot.index, batch, order, stage: 'history' });
     }
     // The quantities on the server are authoritative even for imported batches.
     const addLive = (qty, owner) => {
@@ -290,20 +313,34 @@ export function productionBoard(batches, orders) {
     for (const [owner, n] of Object.entries(batch.reserved || {})) addLive(n, owner);
   }
   baking.sort((a, b) => a.at - b.at);
-  live.sort((a, b) => a.at - b.at);
+  live.sort(
+    (a, b) =>
+      String(a.batch?.name || '').localeCompare(String(b.batch?.name || '')) ||
+      String(a.batch?.variant || '').localeCompare(String(b.batch?.variant || '')) ||
+      a.at - b.at
+  );
   history.sort((a, b) => b.at - a.at);
   return { baking, live, history };
 }
 
 export function sectionsFor(rows, tab, now, expanded, focused) {
+  if (tab === 'live') {
+    if (!rows.length) return [];
+    const qty = rows.reduce((n, r) => n + (r.qty || 0), 0);
+    const open = Boolean(focused) || expanded.chiller !== false;
+    const data = open ? rows : [];
+    const lines = data.filter((_, i) => i % 2 === 0).map((row, i) => [row, data[i * 2 + 1]]);
+    return [{ key: 'chiller', title: 'Chiller stock', qty, open, data: lines }];
+  }
   const groups = new Map();
   for (const row of rows) {
+    const ms = Number.isFinite(row.at) ? row.at : now;
     const hasDeadline = row.timed || (row.order && !immediateToday(row.order, now));
-    const overdue = tab === 'baking' && hasDeadline && row.at < now;
-    const key = overdue ? 'overdue' : dayKey(row.at);
-    if (!groups.has(key)) groups.set(key, { key, title: overdue ? 'Overdue' : dateLabel(row.at, now), qty: 0, data: [] });
+    const overdue = tab === 'baking' && hasDeadline && ms < now;
+    const key = overdue ? 'overdue' : dayKey(ms);
+    if (!groups.has(key)) groups.set(key, { key, title: overdue ? 'Overdue' : dateLabel(ms, now), qty: 0, data: [] });
     const section = groups.get(key);
-    section.qty += row.qty || row.reverted || row.moved || 0;
+    section.qty += row.qty || row.reverted || row.moved || row.removedQty || 0;
     section.data.push(row);
   }
   return [...groups.values()].sort((a, b) => {

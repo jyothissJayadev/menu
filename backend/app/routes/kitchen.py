@@ -1,4 +1,5 @@
 from datetime import datetime
+from bson import ObjectId
 from fastapi import APIRouter, Depends
 
 from ..common import now, response, fail
@@ -17,7 +18,10 @@ def chiller_card(row):
     # A batch may also contain unfinished and sold quantities. Return only live stock.
     card = {k: row[k] for k in ("_id", "name", "variant", "itemId", "revision", "createdAt", "available", "reserved")}
     card.update(location=row.get("location", "main"), pending=0, cooking=0, history=[],
+                overrideReason=row.get("overrideReason"),
                 orderNumbers={k: v for k, v in row.get("orderNumbers", {}).items() if k in row["reserved"]})
+    if row.get("transferOrderId") in row["reserved"]:
+        card["transferOrderId"] = row["transferOrderId"]
     return card
 
 
@@ -35,7 +39,7 @@ def board(since: int = -1, database=Depends(db), user=Depends(staff)):
                     continue
                 batches.append(chiller_card(row))
         else:
-            batches = list(database.kitchen.find().sort("_id", -1))
+            batches = list(database.kitchen.find({}, {"needsReview": 0}).sort("_id", -1))
         return {"revision": revision, "orders": orders, "batches": batches}, []
     return response(atomic(database, read))
 
@@ -174,7 +178,7 @@ def change_batch(identifier, body, database, user):
     return response(chiller_card(updated) if user["role"] == "staff" else updated)
 
 
-def available_lots(b):
+def available_lots(b, owner=None):
     """Replay completion movements in the same order as the chiller cards."""
     lots = []
     for index, e in enumerate(b["history"]):
@@ -195,9 +199,10 @@ def available_lots(b):
                     left -= n
                 if not left:
                     break
-    left = b["available"]
+    slot = ("reserved", b["orderNumbers"][owner]) if owner else ("available", None)
+    left = b["reserved"][owner] if owner else b["available"]
     for index, at, counts in lots:
-        n = min(left, counts.get(("available", None), 0))
+        n = min(left, counts.get(slot, 0))
         if n:
             yield index, at, n
             left -= n
@@ -214,99 +219,190 @@ def transfer(body=Depends(read_body), database=Depends(db), user=Depends(staff))
     target = "new" if source == "main" else "main"
 
     def commit():
-        writes, seen = [], set()
+        writes, seen, sources = [], set(), {}
         total = 0
         for line in lines:
             if not isinstance(line, dict) or type(line.get("qty")) is not int or line["qty"] < 1:
                 fail(400, "Choose a positive whole quantity.")
             bid = order_id(line.get("batchId"))
-            if bid in seen:
+            owner = str(order_id(line["orderId"])) if "orderId" in line else None
+            if (bid, owner) in seen:
                 fail(400, "Select each batch once.")
-            seen.add(bid)
-            b = database.kitchen.find_one({"_id": bid})
+            seen.add((bid, owner))
+            if bid not in sources:
+                sources[bid] = database.kitchen.find_one({"_id": bid})
+            b = sources[bid]
             left = line["qty"]
-            if (not b or b.get("location", "main") != source or b["revision"] != line.get("revision")
-                    or left > b["available"]):
+            if not b or b.get("location", "main") != source or b["revision"] != line.get("revision"):
+                fail(409, "Chiller stock changed. Refresh and select cakes again.")
+            order = None
+            if owner:
+                if (source != "main" or owner != b.get("transferOrderId")
+                        or left > b["reserved"].get(owner, 0)):
+                    fail(409, "This reservation cannot be transferred.")
+                order = database.orders.find_one({"_id": ObjectId(owner), "location": "new",
+                                                  "status": {"$in": ["pending", "cooking", "ready"]}})
+                if not order:
+                    fail(409, "The pickup order changed. Refresh and try again.")
+            elif left > b["available"]:
                 fail(409, "Chiller stock changed. Refresh and select cakes again.")
             total += left
-            for index, at, count in list(available_lots(b)):
+            for index, at, count in list(available_lots(b, owner)):
                 qty = min(left, count)
-                incoming = batch(b, qty, user)
-                origin = b.get("originBatch", bid)
-                incoming.update(location=target, originBatch=origin, createdAt=at, pending=0,
-                                available=qty, history=[event(user, "Received", qty=qty,
+                incoming = batch(b, qty, user, order)
+                incoming.update(location=target, originBatch=b.get("originBatch", bid), createdAt=at,
+                                pending=0, history=[event(user, "Received", qty=qty,
                                 sourceBatch=bid, shopFrom=source, destination=target)])
-                move(b, "available", "transferred", qty, user, completion=index,
-                     destination=target, shopFrom=source, destinationBatch=incoming["_id"])
+                if owner:
+                    incoming.update(reserved={owner: qty}, orderNumbers={owner: order["orderNo"]},
+                                    pickup=b.get("pickup"))
+                else:
+                    incoming["available"] = qty
+                move(b, "reserved" if owner else "available", "transferred", qty, user, order,
+                     completion=index, destination=target, shopFrom=source, destinationBatch=incoming["_id"])
                 writes.append(("kitchen", incoming))
                 left -= qty
                 if not left:
                     break
-            writes.append(("kitchen", b))
+        writes.extend(("kitchen", b) for b in sources.values())
         return {"qty": total, "location": target}, writes
 
     return response(atomic(database, commit))
 
 
-@router.patch("/{identifier}/review")
-def review_override(identifier: str, body=Depends(read_body), database=Depends(db), user=Depends(making)):
-    resolution = body.get("resolution")
-    if resolution not in ("approve", "link_other"):
-        fail(400, "Choose approve or link_other.")
+EXTRA_AUDIT_REASONS = frozenset({
+    "Unlogged transfer",
+    "Extra bake",
+    "Count error",
+})
+
+
+@router.post("/audit")
+def submit_audit(body=Depends(read_body), database=Depends(db), user=Depends(staff)):
+    shop = body.get("shop")
+    if shop not in ("main", "new"):
+        fail(400, "Choose Main or New.")
+    active_shop = user.get("activeShop", "main")
+    if shop != active_shop:
+        target_name = "New" if shop == "new" else "Main"
+        fail(403, f"Switch active shop to {target_name} before auditing.")
+    raw_lines = body.get("lines")
+    if not isinstance(raw_lines, list):
+        fail(400, "Provide audit lines.")
+    if len(raw_lines) > 200:
+        fail(400, "Too many audit lines.")
+    base_revision = body.get("baseRevision")
+    if base_revision is not None and type(base_revision) is not int:
+        fail(400, "Invalid base revision.")
+
+    # Parse & deduplicate submitted physical counts
+    submitted = {}
+    for entry in raw_lines:
+        if not isinstance(entry, dict):
+            fail(400, "Invalid audit line.")
+        raw_id = entry.get("itemId")
+        item_oid = order_id(raw_id)
+        variant = (entry.get("variant") or "").strip() if isinstance(entry.get("variant", ""), str) else ""
+        phys = entry.get("physicalQty")
+        if type(phys) is not int or phys < 0 or phys > 500:
+            fail(400, "Physical count must be a whole number between 0 and 500.")
+        reason = (entry.get("reason") or "").strip() if isinstance(entry.get("reason", ""), str) else ""
+        lk = (str(item_oid), variant)
+        if lk in submitted:
+            fail(400, "Each cake and weight can only appear once.")
+        submitted[lk] = {"itemId": item_oid, "variant": variant, "physicalQty": phys, "reason": reason}
 
     def commit():
-        b = database.kitchen.find_one({"_id": order_id(identifier)})
-        if not b or b["revision"] != body.get("revision"):
-            fail(409, "Batch changed. Refresh and try again.")
-        if not b.get("needsReview"):
-            fail(409, "This item has already been reviewed.")
-        writes = []
-        shop_loc = b.get("location", "main")
-        other_loc = "new" if shop_loc == "main" else "main"
-        if resolution == "link_other":
-            needed = int(b.get("quantity") or 0)
-            sources = list(
-                database.kitchen.find({
-                    "_id": {"$ne": b["_id"]},
-                    "itemId": b["itemId"],
-                    "variant": b.get("variant", ""),
-                    "available": {"$gt": 0},
-                }).sort("_id", 1)
-            )
-            matching = [s for s in sources if s.get("location", "main") == other_loc]
-            if sum(s["available"] for s in matching) < needed:
-                other_name = "New" if other_loc == "new" else "Main"
-                fail(409, f"Not enough available stock in {other_name} chiller to deduct.")
-            left = needed
-            for src in matching:
-                take = min(left, src["available"])
-                if not take:
-                    continue
-                move(src, "available", "transferred", take, user,
-                     destination=shop_loc, shopFrom=other_loc,
-                     reason=f"Linked override {b.get('orderNo') or ''}".strip(),
-                     destinationBatch=b["_id"])
-                writes.append(("kitchen", src))
-                left -= take
-                if not left:
-                    break
-            b.update(
-                needsReview=False,
-                reviewResolution="linked",
-                linkedFromShop=other_loc,
-                reviewedBy=user["name"],
-                reviewedAt=now(),
-            )
-            b["history"].append(event(user, "Override linked", qty=needed, shopFrom=other_loc, orderNo=b.get("orderNo")))
-        else:
-            b.update(
-                needsReview=False,
-                reviewResolution="approved",
-                reviewedBy=user["name"],
-                reviewedAt=now(),
-            )
-            b["history"].append(event(user, "Override approved", qty=b.get("quantity", 1), orderNo=b.get("orderNo")))
-        writes.append(("kitchen", b))
-        return b, writes
+        if base_revision is not None and checkpoint(database) != base_revision:
+            fail(409, "Chiller stock changed during audit. Refresh and try again.")
+        audit_time = now()
+        all_shop_batches = [
+            b for b in database.kitchen.find({
+                "$or": [{"available": {"$gt": 0}}, {"reserved": {"$ne": {}}}]
+            }).sort("_id", 1)
+            if b.get("location", "main") == shop
+        ]
+        by_key = {}
+        for b in all_shop_batches:
+            k = (str(b["itemId"]), b.get("variant") or "")
+            if b.get("available", 0) > 0:
+                by_key.setdefault(k, []).append(b)
 
-    return response(atomic(database, commit))
+        # Include all keys with available stock even if omitted (omitted treated as unchanged)
+        all_keys = list(by_key.keys()) + [k for k in submitted if k not in by_key]
+        item_oids = list({ObjectId(k[0]) for k in all_keys if ObjectId.is_valid(k[0])})
+        catalog = {str(it["_id"]): it for it in database.items.find({"_id": {"$in": item_oids}})} if item_oids else {}
+
+        writes = []
+        matched = 0
+        missing_qty = 0
+        extra_qty = 0
+        changed_count = 0
+
+        for k in all_keys:
+            batches_for_key = by_key.get(k, [])
+            app_qty = sum(b["available"] for b in batches_for_key)
+            entry = submitted.get(k)
+            phys_qty = entry["physicalQty"] if entry else app_qty
+            delta = phys_qty - app_qty
+            item_doc = catalog.get(k[0])
+            cake_name = (
+                (batches_for_key[0]["name"] if batches_for_key else None)
+                or (item_doc["name"] if item_doc else None)
+            )
+            if not cake_name:
+                fail(400, "Unknown cake in audit. Refresh menu and try again.")
+            if not batches_for_key and item_doc:
+                variants = item_doc.get("variants") or []
+                valid_weights = {(v.get("weight") or "").strip() for v in variants} or {""}
+                if delta > 0 and k[1] not in valid_weights:
+                    fail(400, f"Invalid weight '{k[1]}' for {cake_name}.")
+
+            if delta == 0:
+                matched += 1
+            elif delta < 0:
+                left = -delta
+                for b in batches_for_key:
+                    take = min(left, b["available"])
+                    if not take:
+                        continue
+                    move(b, "available", "removed", take, user)
+                    writes.append(("kitchen", b))
+                    left -= take
+                    if not left:
+                        break
+                missing_qty += -delta
+                changed_count += 1
+            else:
+                reason = entry["reason"] if entry else ""
+                if reason not in EXTRA_AUDIT_REASONS:
+                    fail(400, f"Choose a reason for extra {cake_name}.")
+                extra_batch = batch(
+                    {"itemId": ObjectId(k[0]), "variant": k[1], "name": cake_name, "location": shop},
+                    delta, user,
+                )
+                extra_batch.update(
+                    pending=0,
+                    cooking=0,
+                    available=delta,
+                    location=shop,
+                    createdAt=audit_time,
+                    history=[event(user, "Added", qty=delta, reason=reason)],
+                )
+                writes.append(("kitchen", extra_batch))
+                extra_qty += delta
+                changed_count += 1
+
+        return {
+            "shop": shop,
+            "createdAt": audit_time,
+            "summary": {
+                "matched": matched,
+                "missingQty": missing_qty,
+                "extraQty": extra_qty,
+                "changedCount": changed_count,
+                "totalLines": len(all_keys),
+            },
+        }, writes
+
+    return response(atomic(database, commit), 201)

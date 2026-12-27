@@ -610,9 +610,9 @@ export function transferStock(from, items) {
   });
 }
 
-export function reviewBatchOverride(id, payload) {
-  return apiRequest(`/kitchen/${id}/review`, {
-    method: 'PATCH', body: JSON.stringify(payload),
+export function submitChillerAudit(payload) {
+  return apiRequest('/kitchen/audit', {
+    method: 'POST', body: JSON.stringify(payload),
   });
 }
 
@@ -630,6 +630,29 @@ export async function selectActiveShop(activeShop) {
   });
   if (session !== refreshToken || profile?.id !== staffUser?.id || profile?.activeShop !== activeShop) {
     throw new Error('Could not save the active shop. Refresh your account.');
+  }
+  return rememberProfile(profile);
+}
+
+export async function updateMyProfilePhoto(fileUri) {
+  const session = refreshToken;
+  const body = await prepareImageUpload(fileUri);
+  const profile = await apiRequest(
+    '/users/me/photo',
+    { method: 'POST', body },
+    Math.max(ENV.API_TIMEOUT_MS, 90000)
+  );
+  if (session !== refreshToken || profile?.id !== staffUser?.id) {
+    throw new Error('Could not update profile photo. Please try again.');
+  }
+  return rememberProfile(profile);
+}
+
+export async function removeMyProfilePhoto() {
+  const session = refreshToken;
+  const profile = await apiRequest('/users/me/photo', { method: 'DELETE' });
+  if (session !== refreshToken || profile?.id !== staffUser?.id) {
+    throw new Error('Could not remove profile photo. Please try again.');
   }
   return rememberProfile(profile);
 }

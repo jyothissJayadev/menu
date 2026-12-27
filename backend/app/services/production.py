@@ -260,7 +260,6 @@ def reconcile(db, order, user, action, target=None, use_stock=True, choices=None
                     fail(409, f'Insufficient stock for {line["name"]}. Choose scheduled pickup.')
                 b = batch(line, n, user, order)
                 b.update(
-                    needsReview=True,
                     overrideReason=stock_override,
                     recordedByName=user["name"],
                     recordedById=user["id"],
@@ -283,6 +282,19 @@ def reconcile(db, order, user, action, target=None, use_stock=True, choices=None
             fail(409, "Batch changed. Refresh and try again.")
         src = details["stage"]
         dst = details["destination"]
+        if dst == "reserved" and not takeaway and location == "new":
+            # Only newly finished cakes enter Main. Keep earlier stock in its own shop.
+            if b.get("location") == "new" and (b["available"] or b["reserved"] or b["sold"]):
+                qty = details["qty"]
+                fresh = batch(b, qty, user, order)
+                fresh["pickup"] = schedule(order)
+                move(b, "cooking", "split", qty, user, order, destinationBatch=fresh["_id"])
+                changed[b["_id"]] = b
+                move(fresh, "pending", "cooking", qty, user, order, sourceBatch=b["_id"])
+                linked.append(fresh)
+                batches.append(fresh)
+                b = fresh
+            b.update(location="main", transferOrderId=ref)
         if src == "reserved" and b["orderId"] != oid:
             # Rework only this reservation, never the other cakes in a display batch.
             replacement = batch(b, details["qty"], user, order)

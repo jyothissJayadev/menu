@@ -3,14 +3,27 @@ import { PaymentLabel, OrderPaymentSheet } from './Billing';
 import { orderShopName, orderReference, immediateToday, pickupAt, remaining } from '../productionBoard';
 import { KitchenLink } from './KitchenLink';
 // src/components/OrderCard.jsx
-import React from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  interpolate,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SHADOWS, TYPE } from '../theme/colors';
 import { StatusBadge } from './StatusBadge';
 import { useApp } from '../context/AppContext';
 import { PressableScale } from './PressableScale';
 import { DeliverySlider } from './DeliverySlider';
+
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EXIT_DURATION = 260;
 
 /**
  * High-contrast solid elevated OrderCard (no BlurView inside scrolling rows
@@ -19,6 +32,81 @@ import { DeliverySlider } from './DeliverySlider';
 export const OrderCard = ({ order, overdue, onPress }) => {
   const [collecting, setCollecting] = React.useState(false);
   const { updateOrderStatus, lastSync, currentUser } = useApp();
+  const reducedMotion = useReducedMotion();
+
+  const exitProgress = useSharedValue(0);
+  const cardWidth = useSharedValue(360);
+  const mountedRef = useRef(true);
+  const exitTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+    };
+  }, []);
+
+  const animatedCardStyle = useAnimatedStyle(() => {
+    const p = exitProgress.get();
+    if (reducedMotion) {
+      return { opacity: 1 - p };
+    }
+    return {
+      opacity: interpolate(p, [0, 0.85, 1], [1, 0.2, 0]),
+      transform: [
+        { translateX: p * cardWidth.get() * 0.9 },
+        { scale: interpolate(p, [0, 1], [1, 0.96]) },
+      ],
+    };
+  });
+
+  const playExit = useCallback(() => {
+    const duration = reducedMotion ? 140 : EXIT_DURATION;
+    exitProgress.set(
+      withTiming(1, {
+        duration,
+        easing: EASE_OUT,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+    return new Promise((resolve) => {
+      exitTimerRef.current = setTimeout(() => {
+        exitTimerRef.current = null;
+        resolve();
+      }, duration);
+    });
+  }, [exitProgress, reducedMotion]);
+
+  const revertExit = useCallback(() => {
+    if (!mountedRef.current) return;
+    if (reducedMotion) {
+      exitProgress.set(0);
+      return;
+    }
+    exitProgress.set(
+      withSpring(0, {
+        duration: 300,
+        dampingRatio: 0.8,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+  }, [exitProgress, reducedMotion]);
+
+  const handleDeliverConfirm = useCallback(async () => {
+    if (order.balanceDue) {
+      setCollecting(true);
+      return;
+    }
+    await playExit();
+    try {
+      const saved = await updateOrderStatus(order._id, 'delivered');
+      if (!saved) revertExit();
+    } catch (err) {
+      revertExit();
+      throw err;
+    }
+  }, [order._id, order.balanceDue, playExit, revertExit, updateOrderStatus]);
 
   const pickup = pickupAt(order);
   const minutes = immediateToday(order, lastSync) ? 0 : (pickup - lastSync) / 60000;
@@ -26,7 +114,13 @@ export const OrderCard = ({ order, overdue, onPress }) => {
   const isReady = order.status === 'ready';
 
   return (
-    <View style={[styles.card, isReady && styles.cardReady, overdue && styles.cardOverdue]}>
+    <Animated.View
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0) cardWidth.set(w);
+      }}
+      style={[styles.card, isReady && styles.cardReady, overdue && styles.cardOverdue, animatedCardStyle]}
+    >
       {overdue && (
         <View style={styles.delayBadge} pointerEvents="none">
           <Ionicons name="alert-circle" size={12} color={COLORS.textWhite} />
@@ -67,7 +161,7 @@ export const OrderCard = ({ order, overdue, onPress }) => {
             {order.customerName || order.name || 'Customer'}
           </Text>
           <Text style={styles.customerPhone} numberOfLines={1}>
-            {order.additionalPhone ? `${order.phone} · ${order.additionalPhone}` : order.phone}
+            {[order.phone, order.additionalPhone].filter(Boolean).join(' · ') || 'No phone'}
           </Text>
           <View style={{ flex: 1 }} />
           {!overdue && (
@@ -129,7 +223,7 @@ export const OrderCard = ({ order, overdue, onPress }) => {
             <DeliverySlider
               compact
               waiting={delivery === 'waiting'}
-              onConfirm={() => order.balanceDue ? setCollecting(true) : updateOrderStatus(order._id, 'delivered')}
+              onConfirm={handleDeliverConfirm}
             />
           )}
 
@@ -148,7 +242,7 @@ export const OrderCard = ({ order, overdue, onPress }) => {
           )}
         </View>
       </View>
-    </View>
+    </Animated.View>
   );
 };
 

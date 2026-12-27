@@ -26,6 +26,7 @@ import { resolveMediaUrl, transferStock } from '../services/api';
 import { OrderItemDetailModal } from './OrderItemDetailModal';
 import { BookingDateTimeModal } from './BookingDateTimeModal';
 import { CountryCodePicker } from './CountryCodePicker';
+import { NoPhoneConfirmModal } from './NoPhoneConfirmModal';
 import {
   DEFAULT_COUNTRY,
   formatInternationalPhone,
@@ -305,6 +306,9 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   const [name, setName] = useState(editingOrder?.customerName || editingOrder?.name || '');
   const [primaryCountry, setPrimaryCountry] = useState(initialPrimaryPhone.country);
   const [phone, setPhone] = useState(initialPrimaryPhone.digits);
+  const [missingDetailsModalOpen, setMissingDetailsModalOpen] = useState(false);
+  const nameInputRef = React.useRef(null);
+  const phoneInputRef = React.useRef(null);
   const [showAdditionalPhone, setShowAdditionalPhone] = useState(
     Boolean(editingOrder?.additionalPhone && String(editingOrder.additionalPhone).trim())
   );
@@ -591,20 +595,22 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
   const directSale = pickupMode === 'now' &&
     (!isEditing || explicitDirect || editingOrder.pickupType === 'direct' || editingOrder.time !== 'ASAP');
 
-  const handleSubmitOrder = async () => {
+  const handleSubmitOrder = async (options = {}) => {
+    const allowMissingDetails = options?.allowMissingDetails === true;
+    const trimmedName = name.trim();
+    const trimmedPhone = phone.trim();
+    const omittingName = !trimmedName;
+    const omittingPhone = !trimmedPhone;
+
     if (cart.length === 0) {
       setValidationError('Your cart is empty. Please add cakes to place an order.');
       return;
     }
-    if (!name.trim()) {
-      setValidationError('Please enter customer name.');
-      return;
-    }
-    if (!phone.trim() || !isValidPhoneForCountry(phone, primaryCountry)) {
+    if (trimmedPhone && !isValidPhoneForCountry(phone, primaryCountry)) {
       setValidationError(getPhoneValidationError(primaryCountry, 'phone number'));
       return;
     }
-    if (showAdditionalPhone && additionalPhone.trim() && !isValidPhoneForCountry(additionalPhone, additionalCountry)) {
+    if (trimmedPhone && showAdditionalPhone && additionalPhone.trim() && !isValidPhoneForCountry(additionalPhone, additionalCountry)) {
       setValidationError(getPhoneValidationError(additionalCountry, 'additional phone number'));
       return;
     }
@@ -624,6 +630,11 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
     }
     if (bill.total < 0 || (payment && bill.due < 0)) {
       setValidationError('Adjust the discount or payment to fit the order total.');
+      return;
+    }
+    if ((omittingName || omittingPhone) && !allowMissingDetails) {
+      setValidationError(null);
+      setMissingDetailsModalOpen(true);
       return;
     }
     if (directSale && bill.due > 0 && (!isEditing || editingOrder.payments)) {
@@ -649,10 +660,10 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
       const resolvedTime = pickupMode === 'now' ? 'ASAP' : selectedTime;
 
       const payload = {
-        name: name.trim(),
-        phone: formatInternationalPhone(primaryCountry, phone),
+        name: trimmedName,
+        phone: omittingPhone ? '' : formatInternationalPhone(primaryCountry, phone),
         additionalPhone:
-          showAdditionalPhone && additionalPhone.trim()
+          !omittingPhone && showAdditionalPhone && additionalPhone.trim()
             ? formatInternationalPhone(additionalCountry, additionalPhone)
             : '',
         requestId, discount, payment, location,
@@ -1144,65 +1155,50 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
               >
-              {/* Unified Customer & Pickup Card */}
+              {/* Card 1: Customer (optional) */}
               <View style={styles.stackedCard}>
-                {/* Row 1: Name */}
                 <View style={[styles.stackedRow, styles.stackedDivider]}>
-                  <Ionicons name="person-outline" size={17} color={COLORS.textSecondary} />
-                  <View style={styles.stackedFieldCol}>
-                    <Text style={styles.stackedLabel}>Customer name</Text>
-                    <TextInput
-                      style={styles.stackedInput}
-                      placeholder="Enter name"
-                      placeholderTextColor={COLORS.textLight}
-                      value={name}
-                      onChangeText={(val) => {
-                        setName(val);
-                        if (validationError) setValidationError(null);
-                      }}
-                    />
-                  </View>
+                  <TextInput
+                    ref={nameInputRef}
+                    style={styles.simpleInput}
+                    placeholder="Customer name (optional)"
+                    placeholderTextColor={COLORS.textLight}
+                    value={name}
+                    onChangeText={(val) => {
+                      setName(val);
+                      if (validationError) setValidationError(null);
+                    }}
+                  />
                 </View>
 
-                {/* Row 2: Phone */}
-                <View style={[styles.stackedRow, styles.stackedDivider]}>
-                  <Ionicons name="call-outline" size={18} color={COLORS.textSecondary} />
-                  <View style={styles.stackedFieldCol}>
-                    <Text style={styles.stackedLabel}>Phone Number</Text>
-                    <View style={styles.phoneInputRow}>
-                      <TouchableOpacity
-                        style={styles.countryPickerBtn}
-                        onPress={() => setCountryPickerTarget('primary')}
-                        activeOpacity={0.75}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Select country code, currently ${primaryCountry.name} ${primaryCountry.dialCode}`}
-                      >
-                        <Text style={styles.countryFlag}>{primaryCountry.flag}</Text>
-                        <Text style={styles.countryPrefix}>{primaryCountry.dialCode}</Text>
-                        <Ionicons name="chevron-down" size={13} color={COLORS.primaryDark} />
-                      </TouchableOpacity>
-                      <TextInput
-                        style={styles.phoneField}
-                        placeholder={
-                          primaryCountry.dialCode === '+91'
-                            ? '10-digit mobile number'
-                            : 'Enter phone number'
-                        }
-                        placeholderTextColor={COLORS.textLight}
-                        keyboardType="phone-pad"
-                        maxLength={primaryCountry.maxDigits || 15}
-                        value={phone}
-                        onChangeText={(val) => {
-                          setPhone(sanitizePhoneDigits(val, primaryCountry));
-                          if (validationError) setValidationError(null);
-                        }}
-                      />
-                    </View>
-                  </View>
+                <View style={[styles.stackedRow, showAdditionalPhone && phone.trim() && styles.stackedDivider]}>
+                  <TouchableOpacity
+                    style={styles.countryPickerBtn}
+                    onPress={() => setCountryPickerTarget('primary')}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select country code, currently ${primaryCountry.name} ${primaryCountry.dialCode}`}
+                  >
+                    <Text style={styles.countryPrefix}>{primaryCountry.dialCode}</Text>
+                    <Ionicons name="chevron-down" size={12} color={COLORS.primaryDark} />
+                  </TouchableOpacity>
+                  <TextInput
+                    ref={phoneInputRef}
+                    style={styles.phoneField}
+                    placeholder="Phone number (optional)"
+                    placeholderTextColor={COLORS.textLight}
+                    keyboardType="phone-pad"
+                    maxLength={primaryCountry.maxDigits || 15}
+                    value={phone}
+                    onChangeText={(val) => {
+                      setPhone(sanitizePhoneDigits(val, primaryCountry));
+                      if (validationError) setValidationError(null);
+                    }}
+                  />
                   {isValidPhoneForCountry(phone, primaryCountry) && (
-                    <Ionicons name="checkmark" size={18} color={COLORS.success} />
+                    <Ionicons name="checkmark-circle" size={18} color={COLORS.success} />
                   )}
-                  {!showAdditionalPhone && (
+                  {phone.trim().length > 0 && !showAdditionalPhone && (
                     <TouchableOpacity
                       style={styles.addPhoneBtn}
                       onPress={() => {
@@ -1219,44 +1215,32 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                   )}
                 </View>
 
-                {/* Row 2b: Optional Additional Phone */}
-                {showAdditionalPhone && (
-                  <View style={[styles.stackedRow, styles.stackedDivider]}>
-                    <Ionicons name="call-outline" size={18} color={COLORS.primary} />
-                    <View style={styles.stackedFieldCol}>
-                      <Text style={styles.stackedLabel}>Additional Phone Number (Optional)</Text>
-                      <View style={styles.phoneInputRow}>
-                        <TouchableOpacity
-                          style={styles.countryPickerBtn}
-                          onPress={() => setCountryPickerTarget('additional')}
-                          activeOpacity={0.75}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Select country code for additional number, currently ${additionalCountry.name} ${additionalCountry.dialCode}`}
-                        >
-                          <Text style={styles.countryFlag}>{additionalCountry.flag}</Text>
-                          <Text style={styles.countryPrefix}>{additionalCountry.dialCode}</Text>
-                          <Ionicons name="chevron-down" size={13} color={COLORS.primaryDark} />
-                        </TouchableOpacity>
-                        <TextInput
-                          style={styles.phoneField}
-                          placeholder={
-                            additionalCountry.dialCode === '+91'
-                              ? '10-digit mobile number'
-                              : 'Enter additional number'
-                          }
-                          placeholderTextColor={COLORS.textLight}
-                          keyboardType="phone-pad"
-                          maxLength={additionalCountry.maxDigits || 15}
-                          value={additionalPhone}
-                          onChangeText={(val) => {
-                            setAdditionalPhone(sanitizePhoneDigits(val, additionalCountry));
-                            if (validationError) setValidationError(null);
-                          }}
-                        />
-                      </View>
-                    </View>
+                {phone.trim().length > 0 && showAdditionalPhone && (
+                  <View style={styles.stackedRow}>
+                    <TouchableOpacity
+                      style={styles.countryPickerBtn}
+                      onPress={() => setCountryPickerTarget('additional')}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select country code for additional number, currently ${additionalCountry.name} ${additionalCountry.dialCode}`}
+                    >
+                      <Text style={styles.countryPrefix}>{additionalCountry.dialCode}</Text>
+                      <Ionicons name="chevron-down" size={12} color={COLORS.primaryDark} />
+                    </TouchableOpacity>
+                    <TextInput
+                      style={styles.phoneField}
+                      placeholder="Second phone number (optional)"
+                      placeholderTextColor={COLORS.textLight}
+                      keyboardType="phone-pad"
+                      maxLength={additionalCountry.maxDigits || 15}
+                      value={additionalPhone}
+                      onChangeText={(val) => {
+                        setAdditionalPhone(sanitizePhoneDigits(val, additionalCountry));
+                        if (validationError) setValidationError(null);
+                      }}
+                    />
                     {additionalPhone.length > 0 && isValidPhoneForCountry(additionalPhone, additionalCountry) && (
-                      <Ionicons name="checkmark" size={18} color={COLORS.success} />
+                      <Ionicons name="checkmark-circle" size={18} color={COLORS.success} />
                     )}
                     <TouchableOpacity
                       style={styles.removePhoneBtn}
@@ -1274,60 +1258,57 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                     </TouchableOpacity>
                   </View>
                 )}
+              </View>
 
-                {/* Pickup date and time — compact inline row */}
-                <View style={[styles.stackedDivider, styles.pickupSection]}>
+              {/* Card 2: Pickup, Stock & Note */}
+              <View style={styles.stackedCard}>
+                <View style={styles.pickupSegmentWrap}>
                   <TouchableOpacity
-                    style={styles.pickupTapArea}
+                    style={[styles.pickupSegmentBtn, pickupMode === 'now' && styles.pickupSegmentBtnActive]}
+                    onPress={() => handleModeSelect('now')}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.pickupSegmentText,
+                        pickupMode === 'now' && styles.pickupSegmentTextActive,
+                      ]}
+                    >
+                      Takeaway
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.pickupSegmentBtn, hasScheduledSlot && styles.pickupSegmentBtnActive]}
+                    onPress={() => handleModeSelect('schedule')}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.pickupSegmentText,
+                        hasScheduledSlot && styles.pickupSegmentTextActive,
+                      ]}
+                    >
+                      Schedule
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {hasScheduledSlot && (
+                  <TouchableOpacity
+                    style={[styles.stackedRow, styles.stackedDivider]}
                     onPress={() => handleModeSelect('schedule')}
                     activeOpacity={0.75}
                   >
-                    <Ionicons name="calendar-outline" size={17} color={COLORS.textSecondary} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={styles.stackedLabel}>Pickup</Text>
-                      <Text
-                        style={[
-                          styles.pickupValueText,
-                          !pickupActive && { color: COLORS.textLight, fontWeight: '500' },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {pickupActive ? pickupDisplay : 'Choose type'}
-                      </Text>
-                    </View>
+                    <Ionicons name="calendar-outline" size={16} color={COLORS.primary} />
+                    <Text style={styles.pickupValueText} numberOfLines={1}>
+                      {pickupDisplay}
+                    </Text>
+                    <Text style={styles.changeSlotText}>Change</Text>
                   </TouchableOpacity>
+                )}
 
-                  <View style={styles.modePillsRow}>
-                    <TouchableOpacity
-                      style={[styles.modePill, pickupMode === 'now' && styles.modePillActive]}
-                      onPress={() => handleModeSelect('now')}
-                    >
-                      <Text
-                        style={[
-                          styles.modePillText,
-                          pickupMode === 'now' && styles.modePillTextActive,
-                        ]}
-                      >
-                        Takeaway
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.modePill, hasScheduledSlot && styles.modePillActive]}
-                      onPress={() => handleModeSelect('schedule')}
-                    >
-                      <Text
-                        style={[
-                          styles.modePillText,
-                          hasScheduledSlot && styles.modePillTextActive,
-                        ]}
-                      >
-                        Schedule
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <View style={styles.stockSection}>
+                {cart.length > 0 && pickupActive && (
+                <View style={[styles.stockSection, styles.stackedDivider]}>
                   {cart.map(line => {
                     if (line.custom) return (
                       <Text key={line.id} style={styles.stockMeta}>
@@ -1437,7 +1418,7 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                   {pickupMode === 'now' && hasTakeawayShortfall && shortTakeawayLines.some(line => otherStock(line.originalItemId, line.variant || '') < Math.max(0, line.quantity - stock(line.originalItemId, line.variant || ''))) && (
                     <View style={styles.overrideBox}>
                       <Text style={styles.overrideLabel}>
-                        Sell with review flag (choose reason):
+                        Choose a reason for the extra sale
                       </Text>
                       <View style={styles.overrideChips}>
                         {[
@@ -1467,20 +1448,16 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
                     </View>
                   )}
                 </View>
+                )}
 
-                {/* Row 4: Writing on Cake */}
                 <View style={styles.stackedRow}>
-                  <Ionicons name="create-outline" size={17} color={COLORS.textSecondary} />
-                  <View style={styles.stackedFieldCol}>
-                    <Text style={styles.stackedLabel}>Writing on cake (optional)</Text>
-                    <TextInput
-                      style={styles.stackedInput}
-                      placeholder="e.g. Happy Birthday..."
-                      placeholderTextColor={COLORS.textLight}
-                      value={notes}
-                      onChangeText={setNotes}
-                    />
-                  </View>
+                  <TextInput
+                    style={styles.simpleInput}
+                    placeholder="Writing on cake (optional)"
+                    placeholderTextColor={COLORS.textLight}
+                    value={notes}
+                    onChangeText={setNotes}
+                  />
                 </View>
               </View>
 
@@ -1598,6 +1575,34 @@ const OrderForm = ({ visible, onClose, editingOrder = null }) => {
           if (validationError) setValidationError(null);
         }}
         onClose={() => setCountryPickerTarget(null)}
+      />
+
+      {/* Confirmation modal when proceeding without customer name and/or phone number */}
+      <NoPhoneConfirmModal
+        visible={missingDetailsModalOpen}
+        customerName={name}
+        missingName={!name.trim()}
+        missingPhone={!phone.trim()}
+        itemCount={cartCount}
+        totalLabel={`₹${bill.total}`}
+        pickupLabel={pickupDisplay}
+        isEditing={isEditing}
+        hasPendingCredit={Boolean(directSale && bill.due > 0 && (!isEditing || editingOrder.payments))}
+        onAddDetails={() => {
+          const focusName = !name.trim();
+          setMissingDetailsModalOpen(false);
+          setTimeout(() => {
+            if (focusName) {
+              nameInputRef.current?.focus();
+            } else {
+              phoneInputRef.current?.focus();
+            }
+          }, 160);
+        }}
+        onProceed={() => {
+          setMissingDetailsModalOpen(false);
+          handleSubmitOrder({ allowMissingDetails: true });
+        }}
       />
     </Modal>
   );
@@ -2461,69 +2466,40 @@ const styles = StyleSheet.create({
   },
   stackedCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderLight,
     overflow: 'hidden',
     ...SHADOWS.sm,
-  },
-  stackedTopStrip: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 5,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-  },
-  stackedTopStripText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textWhite,
-    letterSpacing: 0.2,
   },
   stackedRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     gap: 10,
   },
   stackedDivider: {
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.borderLight,
   },
-  stackedFieldCol: {
+  simpleInput: {
     flex: 1,
-    minWidth: 0,
-  },
-  stackedLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 1,
-  },
-  stackedInput: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
     color: COLORS.textPrimary,
-    paddingVertical: 1,
-  },
-  phoneInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    paddingVertical: 2,
   },
   countryPickerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    gap: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
     borderRadius: 9,
     backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
     borderColor: COLORS.primaryBorder,
-  },
-  countryFlag: {
-    fontSize: 14,
   },
   countryPrefix: {
     fontSize: 13,
@@ -2533,16 +2509,16 @@ const styles = StyleSheet.create({
   },
   phoneField: {
     flex: 1,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
     color: COLORS.textPrimary,
     paddingVertical: 2,
     minWidth: 0,
   },
   addPhoneBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
     borderColor: COLORS.primaryBorder,
@@ -2559,43 +2535,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pickupTapArea: {
+  pickupSegmentWrap: {
+    flexDirection: 'row',
+    gap: 6,
+    padding: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.borderLight,
+  },
+  pickupSegmentBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minWidth: 0,
-  },
-  pickupValueText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  modePillsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    flexShrink: 0,
-  },
-  modePill: {
+    minHeight: 40,
+    borderRadius: 11,
     backgroundColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  modePillActive: {
+  pickupSegmentBtnActive: {
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primaryDark,
   },
-  modePillText: {
-    fontSize: 11,
+  pickupSegmentText: {
+    fontSize: 13,
     fontWeight: '700',
     color: COLORS.textSecondary,
   },
-  modePillTextActive: {
+  pickupSegmentTextActive: {
     color: COLORS.textWhite,
+  },
+  pickupValueText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  changeSlotText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.primary,
   },
   errorBanner: {
     flexDirection: 'row',

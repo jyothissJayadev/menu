@@ -1,10 +1,12 @@
 import json
 import unittest
 
+from unittest.mock import patch
+
 from bson import ObjectId
 from fastapi import HTTPException
 
-from app.controllers.orders import formatted_phone, update_order
+from app.controllers.orders import edit, formatted_phone, order_status, payment, update_order
 
 
 class FakeCollection:
@@ -183,3 +185,74 @@ class UpdateOrderTests(unittest.TestCase):
             database=self.db,
         )
         self.assertEqual(json.loads(cleared.body)["additionalPhone"], "")
+
+    def test_staff_can_clear_phone_number_but_non_staff_cannot(self):
+        with self.assertRaises(HTTPException) as ctx:
+            edit(str(self.order_id), body={"phone": ""}, database=self.db, user=None)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with patch("app.controllers.orders.reconcile", return_value={"ok": True}) as mock_reconcile:
+            result = edit(
+                str(self.order_id),
+                body={"phone": ""},
+                database=self.db,
+                user={"id": "staff-1", "name": "Counter Staff", "role": "staff"},
+            )
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(mock_reconcile.call_args.kwargs["changes"]["phone"], "")
+
+    def test_staff_can_clear_customer_name_defaulting_to_customer(self):
+        with patch("app.controllers.orders.reconcile", return_value={"ok": True}) as mock_reconcile:
+            result = edit(
+                str(self.order_id),
+                body={"name": "   ", "phone": ""},
+                database=self.db,
+                user={"id": "staff-1", "name": "Counter Staff", "role": "staff"},
+            )
+        self.assertEqual(result, {"ok": True})
+        changes = mock_reconcile.call_args.kwargs["changes"]
+        self.assertEqual(changes["name"], "Customer")
+        self.assertEqual(changes["phone"], "")
+
+    def test_deliver_payment_applies_discount_and_rejects_discount_below_paid(self):
+        order = self.db.orders.docs[0]
+        order.update(status="ready", revision=3, payments=[], amountPaid=0, balanceDue=650, refundDue=0, paymentStatus="unpaid")
+        staff = {"id": "staff-1", "name": "Counter Staff", "role": "staff"}
+
+        with patch("app.controllers.orders.atomic", side_effect=lambda _db, fn: fn()[0]), \
+             patch("app.controllers.orders.reconcile", side_effect=lambda _db, o, *_a, **_kw: (o, [])), \
+             patch("app.controllers.orders.order_response", side_effect=lambda o, _u: o):
+            saved = payment(
+                str(self.order_id),
+                body={
+                    "id": "pay-1",
+                    "type": "payment",
+                    "amount": 600,
+                    "method": "cash",
+                    "revision": 3,
+                    "deliver": True,
+                    "discount": {"type": "amount", "value": 50, "reason": ""},
+                },
+                database=self.db,
+                user=staff,
+            )
+        self.assertEqual(saved["total"], 600)
+        self.assertEqual(saved["discount"]["amount"], 50)
+        self.assertEqual(saved["amountPaid"], 600)
+        self.assertEqual(saved["balanceDue"], 0)
+        self.assertEqual(saved["paymentStatus"], "paid")
+
+        # Full discount on status endpoint marks paid/delivered without cash collection.
+        order.update(status="ready", revision=4, payments=[], amountPaid=0, balanceDue=650, refundDue=0, paymentStatus="unpaid", discount=None)
+        with patch("app.controllers.orders.atomic", side_effect=lambda _db, fn: fn()[0]), \
+             patch("app.controllers.orders.reconcile", side_effect=lambda _db, o, *_a, **_kw: (o, [])), \
+             patch("app.controllers.orders.order_response", side_effect=lambda o, _u: o):
+            full_disc = order_status(
+                str(self.order_id),
+                body={"status": "delivered", "revision": 4, "discount": {"type": "amount", "value": 650, "reason": ""}},
+                database=self.db,
+                user=staff,
+            )
+        self.assertEqual(full_disc["total"], 0)
+        self.assertEqual(full_disc["balanceDue"], 0)
+        self.assertEqual(full_disc["paymentStatus"], "paid")

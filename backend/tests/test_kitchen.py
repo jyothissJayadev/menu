@@ -60,6 +60,25 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(self.advance(batch, "pending", 1).status_code, 409)
         self.assertEqual(self.advance(cooking, "cooking", qty).json()["available"], qty)
 
+    def test_chiller_audit_weights_and_adjustments(self):
+        def audit(variant, qty, reason="Count error"):
+            line = dict(self.line, variant=variant, physicalQty=qty, reason=reason)
+            return self.client.post("/api/kitchen/audit", json={"shop": "main", "lines": [line]})
+
+        self.assertEqual(audit("", 1).status_code, 400)
+        self.assertEqual(audit("1 kg", 2, "").status_code, 400)
+        self.assertEqual(audit("1 kg", 2, "Extra bake").status_code, 201)
+        self.assertEqual(self.board()["batches"][0]["history"][0]["reason"], "Extra bake")
+        # Reducing/removing stock does not require a reason.
+        self.assertEqual(audit("1 kg", 1, "").status_code, 201)
+        self.assertEqual(self.board()["batches"][0]["available"], 1)
+        self.db.items.update_one({}, {"$set": {"variants": []}})
+        self.assertEqual(audit("bogus", 1).status_code, 400)
+        self.assertEqual(audit("", 1, "Unlogged transfer").status_code, 201)
+        self.assertEqual(self.db.chiller_audits.count_documents({}), 0)
+        # The PATCH /{identifier} route matches this path, but there is no GET handler.
+        self.assertEqual(self.client.get("/api/kitchen/audits").status_code, 405)
+
     def test_staff_can_deliver_ready_orders_only(self):
         self.stock(2)
         self.user["role"] = "staff"
@@ -180,6 +199,33 @@ class KitchenTests(unittest.TestCase):
         self.user["activeShop"] = "main"
         edited = self.client.put("/api/orders/" + order["_id"], json={"notes": "Edit", "location": "main"}).json()
         self.assertEqual(edited["location"], "new")
+
+    def test_new_pickup_ready_in_main_with_optional_transfer(self):
+        self.user["activeShop"] = "new"
+        for transferred in (0, 1, 2):
+            order = self.create(2).json()
+            oid = order["_id"]
+            pending = next(b for b in self.board()["batches"] if b["pending"])
+            cooking = self.advance(pending, "pending", 2).json()
+            self.assertEqual(cooking["status"], "cooking")
+            row = next(b for b in self.board()["batches"] if b["cooking"])
+            ready = self.advance(row, "cooking", 2).json()
+            self.assertEqual((ready["status"], ready["location"]), ("ready", "new"))
+            self.user["role"] = "staff"
+            main = self.board()["batches"][0]
+            self.assertEqual((main["location"], main["reserved"], main["transferOrderId"]),
+                             ("main", {oid: 2}, oid))
+            if transferred:
+                line = dict(batchId=main["_id"], revision=main["revision"], qty=transferred, orderId=oid)
+                send = lambda: self.client.post("/api/kitchen/transfer", json={"from": "main", "items": [line]})
+                self.assertEqual(send().status_code, 200)
+                self.assertEqual(send().status_code, 409)
+                rows = self.board()["batches"]
+                self.assertEqual(sum(b["available"] for b in rows), 0)
+                self.assertEqual(sum(b["reserved"][oid] for b in rows if b["location"] == "new"), transferred)
+            self.assertEqual(self.status(ready, "delivered").json()["status"], "delivered")
+            self.assertFalse(self.board()["batches"])
+            self.user["role"] = "chef"
 
     def test_new_shop_does_not_reserve_main_for_scheduled_orders(self):
         self.stock(1)
@@ -386,6 +432,16 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(stock(), 0)
         self.status(first, "cancelled")
         self.assertEqual(stock(), 1)
+
+    def test_extra_sale_only_records_history(self):
+        result = self.create(mode="direct", stockOverride="Extra bake")
+        self.assertEqual(result.status_code, 201, result.text)
+        sale = self.db.kitchen.find_one()
+        self.assertNotIn("needsReview", sale)
+        self.assertEqual(sale["overrideReason"], "Extra bake")
+        self.assertEqual(sale["recordedByName"], "Chef")
+        self.db.kitchen.update_one({}, {"$set": {"needsReview": True}})
+        self.assertNotIn("needsReview", self.board()["batches"][0])
 
     def test_takeaway_cannot_use_baking_or_reserved_stock(self):
         self.stock(1)

@@ -19,19 +19,21 @@ import { Header } from '../components/Header';
 import { CookingFeatureBanner } from '../components/CookingFeatureBanner';
 import { PressableScale } from '../components/PressableScale';
 import { MenuManagementScreen } from './MenuManagementScreen';
+import { CustomersScreen } from './HistoryScreen';
 import { AnalyticsScreen } from './AnalyticsScreen';
 
 const SECTION_TITLES = {
   menu: 'Menu',
   stock: 'Stock',
   finance: 'Finance',
+  customers: 'Customers',
 };
 
 export const EditScreen = () => {
-  const { items, categories, stats } = useApp();
+  const { items, categories, customers, stats } = useApp();
   const navigation = useNavigation();
   const blurTargetRef = useScreenBlurTarget();
-  const [activeSection, setActiveSection] = useState(null); // null | 'menu' | 'stock' | 'finance'
+  const [activeSection, setActiveSection] = useState(null);
 
   useEffect(() => {
     if (!navigation?.addListener) return undefined;
@@ -63,6 +65,7 @@ export const EditScreen = () => {
     setActiveSection(null);
   };
 
+  const customerCount = `${customers.length} ${customers.length === 1 ? 'customer' : 'customers'}`;
   const gridCards = [
     {
       key: 'menu',
@@ -93,6 +96,16 @@ export const EditScreen = () => {
       iconBg: COLORS.successLight,
       iconColor: COLORS.success,
       accessibilityLabel: 'Open Finance',
+    },
+    {
+      key: 'customers',
+      title: 'Customers',
+      subtitle: 'Contacts & order totals',
+      stat: customerCount,
+      icon: 'people-outline',
+      iconBg: COLORS.primaryLight,
+      iconColor: COLORS.primaryDark,
+      accessibilityLabel: 'Open Customers',
     },
   ];
 
@@ -156,7 +169,7 @@ export const EditScreen = () => {
                   <Text style={styles.subHeaderMeta}>
                     {activeSection === 'menu'
                       ? `${items.length} ${items.length === 1 ? 'cake' : 'cakes'}`
-                      : 'Coming soon'}
+                      : activeSection === 'customers' ? customerCount : 'Coming soon'}
                   </Text>
                 </View>
               </View>
@@ -164,6 +177,8 @@ export const EditScreen = () => {
               <View style={{ flex: 1 }}>
                 {activeSection === 'menu' ? (
                   <MenuManagementScreen embedded />
+                ) : activeSection === 'customers' ? (
+                  <CustomersScreen />
                 ) : (
                   <CookingFeatureBanner />
                 )}
@@ -177,7 +192,7 @@ export const EditScreen = () => {
               <View style={styles.hubTitleWrap}>
                 <Text style={styles.hubTitle}>Catalog</Text>
                 <Text style={styles.hubSubtitle}>
-                  Choose Menu, Stock, or Finance
+                  Menu, stock, finance and customers
                 </Text>
               </View>
 
@@ -188,7 +203,7 @@ export const EditScreen = () => {
                 </View>
                 <View style={styles.gridRow}>
                   {renderGridCard(gridCards[2])}
-                  <View style={styles.gridItem} />
+                  {renderGridCard(gridCards[3])}
                 </View>
               </View>
             </ScrollView>

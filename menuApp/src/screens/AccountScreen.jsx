@@ -2,6 +2,7 @@ import { ActiveShopSelector } from '../components/ChillerControls';
 // src/screens/AccountScreen.jsx
 import React, { useCallback, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   KeyboardAvoidingView,
@@ -34,7 +35,9 @@ import { PressableScale } from '../components/PressableScale';
 import {
   createStaffUser,
   getStaffDirectory,
+  removeMyProfilePhoto,
   resolveMediaUrl,
+  updateMyProfilePhoto,
   uploadMenuPhoto,
 } from '../services/api';
 
@@ -77,6 +80,8 @@ export const AccountScreen = () => {
 
   const [staffSheetOpen, setStaffSheetOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [adding, setAdding] = useState(false);
   const [employees, setEmployees] = useState([]);
@@ -127,6 +132,59 @@ export const AccountScreen = () => {
     signOut();
   };
 
+  const handleSaveProfilePhoto = async (uri) => {
+    setPhotoBusy(true);
+    try {
+      const updated = await updateMyProfilePhoto(uri);
+      setCurrentUser(updated);
+      showToast('Profile photo updated');
+    } catch (err) {
+      showToast(err.message || 'Could not update profile photo', 'error');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handlePickProfilePhoto = async (fromCamera) => {
+    setPhotoSheetOpen(false);
+    try {
+      if (fromCamera) {
+        const { status } = await ImagePicker.requestCameraPermissionsAsync();
+        if (status !== 'granted') {
+          showToast('Camera permission is required to take a photo', 'error');
+          return;
+        }
+      }
+      const options = {
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      };
+      const result = fromCamera
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      await handleSaveProfilePhoto(result.assets[0].uri);
+    } catch {
+      showToast('Could not open photo picker. Check permissions and try again.', 'error');
+    }
+  };
+
+  const handleRemoveProfilePhoto = async () => {
+    setPhotoSheetOpen(false);
+    setPhotoBusy(true);
+    try {
+      const updated = await removeMyProfilePhoto();
+      setCurrentUser(updated);
+      showToast('Profile photo removed');
+    } catch (err) {
+      showToast(err.message || 'Could not remove profile photo', 'error');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
   return (
     <View style={styles.safeArea}>
       <BlurTargetView ref={blurTargetRef} style={styles.safeArea}>
@@ -160,19 +218,36 @@ export const AccountScreen = () => {
                 <View pointerEvents="none" style={styles.bottomWhiteMask} />
 
                 <View style={styles.avatarCenter}>
-                  <View style={styles.avatarRing}>
-                    {photoUri ? (
-                      <Image
-                        source={{ uri: photoUri }}
-                        style={styles.avatarImage}
-                        accessibilityLabel={`${displayName} profile photo`}
-                      />
-                    ) : (
-                      <View style={styles.avatarFallback}>
-                        <Text style={styles.avatarInitials}>{getInitials(displayName)}</Text>
-                      </View>
-                    )}
-                  </View>
+                  <PressableScale
+                    onPress={() => !photoBusy && setPhotoSheetOpen(true)}
+                    disabled={photoBusy}
+                    haptic="selection"
+                    scaleTo={0.96}
+                    accessibilityLabel={photoUri ? 'Change profile photo' : 'Add profile photo'}
+                    style={styles.avatarTouchable}
+                  >
+                    <View style={styles.avatarRing}>
+                      {photoUri ? (
+                        <Image
+                          source={{ uri: photoUri }}
+                          style={styles.avatarImage}
+                          accessibilityLabel={`${displayName} profile photo`}
+                        />
+                      ) : (
+                        <View style={styles.avatarFallback}>
+                          <Text style={styles.avatarInitials}>{getInitials(displayName)}</Text>
+                        </View>
+                      )}
+                      {photoBusy && (
+                        <View style={styles.avatarLoadingOverlay}>
+                          <ActivityIndicator color={COLORS.textWhite} />
+                        </View>
+                      )}
+                    </View>
+                    <View style={styles.avatarCameraBadge}>
+                      <Ionicons name="camera" size={14} color={COLORS.textWhite} />
+                    </View>
+                  </PressableScale>
 
                   <Text style={styles.profileName} numberOfLines={1}>
                     {displayName}
@@ -425,6 +500,59 @@ export const AccountScreen = () => {
           </View>
         </Modal>
 
+        {/* Profile Photo Picker Sheet */}
+        <LiquidFilterSheet
+          visible={photoSheetOpen}
+          onClose={() => setPhotoSheetOpen(false)}
+          title={photoUri ? 'Change profile photo' : 'Add profile photo'}
+          subtitle="Choose how to update your avatar"
+          maxHeightRatio={0.42}
+        >
+          <View style={styles.photoSheetActions}>
+            <PressableScale
+              style={styles.photoSheetRow}
+              onPress={() => handlePickProfilePhoto(false)}
+              haptic="selection"
+              accessibilityLabel="Choose from gallery"
+            >
+              <View style={styles.photoSheetIcon}>
+                <Ionicons name="images-outline" size={20} color={COLORS.primary} />
+              </View>
+              <Text style={styles.photoSheetText}>Choose from gallery</Text>
+              <Ionicons name="chevron-forward" size={16} color={COLORS.textLight} />
+            </PressableScale>
+
+            {Platform.OS !== 'web' && (
+              <PressableScale
+                style={styles.photoSheetRow}
+                onPress={() => handlePickProfilePhoto(true)}
+                haptic="selection"
+                accessibilityLabel="Take photo"
+              >
+                <View style={styles.photoSheetIcon}>
+                  <Ionicons name="camera-outline" size={20} color={COLORS.primary} />
+                </View>
+                <Text style={styles.photoSheetText}>Take photo</Text>
+                <Ionicons name="chevron-forward" size={16} color={COLORS.textLight} />
+              </PressableScale>
+            )}
+
+            {Boolean(photoUri) && (
+              <PressableScale
+                style={[styles.photoSheetRow, styles.photoSheetRowDanger]}
+                onPress={handleRemoveProfilePhoto}
+                haptic="light"
+                accessibilityLabel="Remove profile photo"
+              >
+                <View style={[styles.photoSheetIcon, styles.photoSheetIconDanger]}>
+                  <Ionicons name="trash-outline" size={20} color={COLORS.danger} />
+                </View>
+                <Text style={[styles.photoSheetText, { color: COLORS.danger }]}>Remove photo</Text>
+              </PressableScale>
+            )}
+          </View>
+        </LiquidFilterSheet>
+
         {/* Sign Out Confirmation Modal */}
         <Modal
           visible={logoutConfirmOpen}
@@ -572,6 +700,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 4,
   },
+  avatarTouchable: {
+    position: 'relative',
+  },
   avatarRing: {
     width: 94,
     height: 94,
@@ -580,7 +711,65 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 2,
     borderColor: COLORS.gold,
+    overflow: 'hidden',
     ...SHADOWS.sm,
+  },
+  avatarLoadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 44,
+    backgroundColor: 'rgba(23, 14, 38, 0.52)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarCameraBadge: {
+    position: 'absolute',
+    right: 0,
+    bottom: 2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.primary,
+    borderWidth: 2,
+    borderColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SHADOWS.sm,
+  },
+  photoSheetActions: {
+    gap: 8,
+    paddingBottom: 8,
+  },
+  photoSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  photoSheetRowDanger: {
+    backgroundColor: COLORS.dangerLight,
+    borderColor: COLORS.dangerBorder,
+  },
+  photoSheetIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoSheetIconDanger: {
+    backgroundColor: COLORS.surface,
+  },
+  photoSheetText: {
+    flex: 1,
+    ...TYPE.subhead,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
   },
   avatarImage: {
     width: '100%',

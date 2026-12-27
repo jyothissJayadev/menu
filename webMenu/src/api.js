@@ -41,15 +41,7 @@ export async function checkServerHealth(timeoutMs = 5000) {
     const res = await fetchWithTimeout(`${API_BASE_URL}/health`, {
       method: "GET",
       headers: { Accept: "application/json" },
-    }, timeoutMs).catch(() => null);
-
-    if (!res) {
-      return {
-        ok: false,
-        status: 0,
-        error: "Server is not connected. Unable to connect to backend service.",
-      };
-    }
+    }, timeoutMs);
 
     if (res.ok) {
       const data = await res.json().catch(() => ({}));

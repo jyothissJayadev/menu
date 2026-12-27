@@ -8,10 +8,12 @@ from pymongo.errors import DuplicateKeyError
 
 from ..common import fail, response
 from ..middleware.auth import staff_account
-from ..middleware.request_body import read_body
+from ..middleware.request_body import read_body, read_image
 from ..models.database import db
 from ..models.staff import ROLES
 from ..services.security import user_profile
+from ..services.storage import upload_image
+from .uploads import uploaded_image
 
 
 def current_user(user=Depends(staff_account)):
@@ -59,6 +61,31 @@ def set_active_shop(body=Depends(read_body), database=Depends(db), user=Depends(
         fail(400, "Choose Main or New.")
     account = database.staff_access.find_one_and_update(
         {"_id": user["id"]}, {"$set": {"activeShop": shop}, "$inc": {"shopRevision": 1}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not account:
+        fail(401, "Sign in again.")
+    return response(user_profile(account))
+
+
+def update_my_photo(submission=Depends(read_image), database=Depends(db), user=Depends(staff_account)):
+    body, image = submission
+    image = uploaded_image(body, image)
+    if not image:
+        fail(400, "No image file uploaded. Key 'image' expected.")
+    url, _ = upload_image(image, "profiles")
+    account = database.staff_access.find_one_and_update(
+        {"_id": user["id"]}, {"$set": {"photo": url}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not account:
+        fail(401, "Sign in again.")
+    return response(user_profile(account))
+
+
+def delete_my_photo(database=Depends(db), user=Depends(staff_account)):
+    account = database.staff_access.find_one_and_update(
+        {"_id": user["id"]}, {"$set": {"photo": None}},
         return_document=ReturnDocument.AFTER,
     )
     if not account:

@@ -242,7 +242,9 @@ export const OrderDetailModal = ({
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.customerName}>{activeOrder.customerName || activeOrder.name || 'Customer'}</Text>
-              <Text style={styles.customerPhone}>{activeOrder.phone}</Text>
+              <Text style={styles.customerPhone}>
+                {activeOrder.phone || 'No phone number added'}
+              </Text>
               {activeOrder.additionalPhone ? (
                 <PressableScale
                   style={styles.altPhoneRow}
@@ -261,15 +263,17 @@ export const OrderDetailModal = ({
                 </Text>
               </View>
             </View>
-            <PressableScale
-              style={styles.callButton}
-              haptic="light"
-              onPress={() => handleCall(activeOrder.phone)}
-              accessibilityLabel="Call customer"
-            >
-              <Ionicons name="call" size={15} color={COLORS.textWhite} />
-              <Text style={styles.callButtonText}>Call</Text>
-            </PressableScale>
+            {(activeOrder.phone || activeOrder.additionalPhone) ? (
+              <PressableScale
+                style={styles.callButton}
+                haptic="light"
+                onPress={() => handleCall(activeOrder.phone || activeOrder.additionalPhone)}
+                accessibilityLabel="Call customer"
+              >
+                <Ionicons name="call" size={15} color={COLORS.textWhite} />
+                <Text style={styles.callButtonText}>Call</Text>
+              </PressableScale>
+            ) : null}
           </View>
 
           {activeOrder.notes ? (
