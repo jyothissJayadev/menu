@@ -562,7 +562,15 @@ export const KitchenScreen = ({ route, navigation }) => {
     setShop(activeShop);
   }
 
-  const [selectedStage, setStage] = useState('live');
+  const routeStage = ['baking', 'history'].includes(route?.params?.stage)
+    ? route.params.stage
+    : 'live';
+  const [selectedStage, setStage] = useState(routeStage);
+  const [lastRouteStage, setLastRouteStage] = useState(routeStage);
+  if (routeStage !== lastRouteStage) {
+    setLastRouteStage(routeStage);
+    setStage(routeStage);
+  }
   const [segmentLayouts, setSegmentLayouts] = useState({});
   const pillX = useSharedValue(0);
   const pillW = useSharedValue(0);
@@ -621,7 +629,7 @@ export const KitchenScreen = ({ route, navigation }) => {
   }
 
   useEffect(() => {
-    if (requestedId) navigation?.setParams({ orderId: null });
+    if (requestedId) navigation?.setParams({ orderId: undefined, stage: 'baking' });
   }, [requestedId, navigation]);
 
   const focusOrder = orders.find(o => o._id === focusId);
@@ -660,6 +668,7 @@ export const KitchenScreen = ({ route, navigation }) => {
 
   const switchTab = tab => {
     setStage(tab);
+    navigation?.setParams?.({ stage: tab === 'live' ? undefined : tab });
     setFocusId(null);
     setFilter('All');
     setExpanded({});
@@ -671,16 +680,17 @@ export const KitchenScreen = ({ route, navigation }) => {
     if (!navigation?.addListener) return undefined;
     const reset = () => {
       setStage('live');
+      navigation?.setParams?.({ stage: undefined });
       setFocusId(null);
       setFilter('All');
       setExpanded({});
       setError('');
       setQuery('');
     };
-    const unsubBlur = navigation.addListener('blur', reset);
+    const unsubBlur = Platform.OS === 'web' ? undefined : navigation.addListener('blur', reset);
     const unsubTabPress = navigation.addListener('tabPress', reset);
     return () => {
-      unsubBlur();
+      unsubBlur?.();
       unsubTabPress();
     };
   }, [navigation]);
@@ -1153,7 +1163,7 @@ export const KitchenScreen = ({ route, navigation }) => {
                 viewOrder={order => {
                   setDetailRow(null);
                   setError('');
-                  navigation.navigate('Orders', { orderId: order._id });
+                  navigation.navigate('Orders', { orderId: order._id, section: undefined });
                 }}
               />
             )}

@@ -1,6 +1,6 @@
 import { hasFullWorkspace } from '../staffAccess';
 // src/navigation/AppNavigator.jsx
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer } from '@react-navigation/native';
@@ -20,6 +20,7 @@ import { BlurTargetProvider } from '../context/BlurTargetContext';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
 import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
+import { createLinking, formatDocumentTitle } from './linking';
 
 import { KitchenScreen } from '../screens/KitchenScreen';
 import { OrdersHubScreen } from '../screens/OrdersHubScreen';
@@ -208,10 +209,15 @@ const FloatingLiquidTabBar = ({ state, navigation, pendingCount, fullWorkspace }
 export const AppNavigator = () => {
   const { stats, currentUser } = useApp();
   const fullWorkspace = hasFullWorkspace(currentUser?.role);
+  const linking = useMemo(() => createLinking(fullWorkspace), [fullWorkspace]);
+  const documentTitle = useMemo(
+    () => ({ formatter: (options, route) => formatDocumentTitle(options, route, fullWorkspace) }),
+    [fullWorkspace]
+  );
 
   return (
     <BlurTargetProvider>
-      <NavigationContainer>
+      <NavigationContainer linking={linking} documentTitle={documentTitle}>
         <Tab.Navigator
           tabBar={(props) => (
             <FloatingLiquidTabBar {...props} fullWorkspace={fullWorkspace} pendingCount={stats.activeOrderCount} />

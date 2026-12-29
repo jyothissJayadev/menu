@@ -36,15 +36,28 @@ export const OrdersHubScreen = ({ route, navigation }) => {
   const activeOrderCount = orders.filter(order => isActiveOrder(order) && inShop(order, orderShop)).length;
   const { reducedMotion } = useAccessibilityPrefs();
   const blurTargetRef = useScreenBlurTarget();
-  const [section, setActiveSection] = useState('orders');
+  const routeSection = route?.params?.section === 'history' ? 'history' : 'orders';
+  const [section, setActiveSection] = useState(routeSection);
+  const [lastRouteSection, setLastRouteSection] = useState(routeSection);
+  if (routeSection !== lastRouteSection) {
+    setLastRouteSection(routeSection);
+    setActiveSection(routeSection);
+  }
   const activeSection = historyBlocked || route.params?.orderId ? 'orders' : section;
+  const selectSection = (next) => {
+    setActiveSection(next);
+    navigation?.setParams?.({ section: next === 'history' ? 'history' : undefined });
+  };
   useEffect(() => {
     if (!navigation?.addListener) return undefined;
-    const reset = () => setActiveSection('orders');
-    const unsubBlur = navigation.addListener('blur', reset);
+    const reset = () => {
+      setActiveSection('orders');
+      navigation?.setParams?.({ section: undefined });
+    };
+    const unsubBlur = Platform.OS === 'web' ? undefined : navigation.addListener('blur', reset);
     const unsubTabPress = navigation.addListener('tabPress', reset);
     return () => {
-      unsubBlur();
+      unsubBlur?.();
       unsubTabPress();
     };
   }, [navigation]);
@@ -123,7 +136,7 @@ export const OrdersHubScreen = ({ route, navigation }) => {
                   onPress={() => {
                     if (activeSection !== seg.key) {
                       Haptics.selectionAsync().catch(() => {});
-                      setActiveSection(seg.key);
+                      selectSection(seg.key);
                     }
                   }}
                   accessibilityRole="tab"

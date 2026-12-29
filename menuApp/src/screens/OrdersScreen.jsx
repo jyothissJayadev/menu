@@ -426,7 +426,7 @@ export const OrdersScreen = ({ embedded = false, openId, navigation }) => {
         visible={Boolean(selectedOrder)}
         onClose={() => {
           setSelectedOrder(null);
-          if (openId) navigation.setParams({ orderId: null });
+          if (openId) navigation.setParams({ orderId: undefined });
         }}
         onEdit={openEditOrderModal}
       />

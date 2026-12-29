@@ -29,19 +29,28 @@ const SECTION_TITLES = {
   customers: 'Customers',
 };
 
-export const EditScreen = () => {
+export const EditScreen = ({ route }) => {
   const { items, categories, customers, stats } = useApp();
   const navigation = useNavigation();
   const blurTargetRef = useScreenBlurTarget();
-  const [activeSection, setActiveSection] = useState(null);
+  const routeSection = SECTION_TITLES[route?.params?.section] ? route.params.section : null;
+  const [activeSection, setActiveSection] = useState(routeSection);
+  const [lastRouteSection, setLastRouteSection] = useState(routeSection);
+  if (routeSection !== lastRouteSection) {
+    setLastRouteSection(routeSection);
+    setActiveSection(routeSection);
+  }
 
   useEffect(() => {
     if (!navigation?.addListener) return undefined;
-    const reset = () => setActiveSection(null);
-    const unsubBlur = navigation.addListener('blur', reset);
+    const reset = () => {
+      setActiveSection(null);
+      navigation?.setParams?.({ section: undefined });
+    };
+    const unsubBlur = Platform.OS === 'web' ? undefined : navigation.addListener('blur', reset);
     const unsubTabPress = navigation.addListener('tabPress', reset);
     return () => {
-      unsubBlur();
+      unsubBlur?.();
       unsubTabPress();
     };
   }, [navigation]);
@@ -58,11 +67,13 @@ export const EditScreen = () => {
   const openSection = (section) => {
     Haptics.selectionAsync().catch(() => {});
     setActiveSection(section);
+    navigation?.setParams?.({ section });
   };
 
   const handleBack = () => {
     Haptics.selectionAsync().catch(() => {});
     setActiveSection(null);
+    navigation?.setParams?.({ section: undefined });
   };
 
   const customerCount = `${customers.length} ${customers.length === 1 ? 'customer' : 'customers'}`;

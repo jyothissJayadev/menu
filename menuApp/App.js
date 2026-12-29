@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AppProvider } from './src/context/AppContext';
@@ -60,6 +61,7 @@ function AppShell() {
     } catch (err) {
       console.warn('Staff sign-out:', err.message);
     } finally {
+      if (Platform.OS === 'web') globalThis.history?.replaceState?.(null, '', '/');
       setSession('signedOut');
     }
   };
