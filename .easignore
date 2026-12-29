@@ -1,26 +1,26 @@
 # Only upload menuApp/ to EAS Build
-backend/
-webMenu/
-cake_image/
-testing/
-.agents/
-.aws/
-.codex/
-.github/
-.git/
+backend
+webMenu
+cake_image
+testing
+.agents
+.aws
+.codex
+.github
+.git
 
 # Dependencies & local build artifacts
-**/node_modules/
-**/.venv/
-**/.venv311/
-**/__pycache__/
-menuApp/.expo/
-menuApp/.vercel/
-menuApp/dist/
-menuApp/releases/
-menuApp/android/
-menuApp/ios/
-menuApp/android-export/
+**/node_modules
+**/.venv
+**/.venv311
+**/__pycache__
+menuApp/.expo
+menuApp/.vercel
+menuApp/dist
+menuApp/releases
+menuApp/android
+menuApp/ios
+menuApp/android-export
 menuApp/.env*
 **/*.apk
 **/*.zip
